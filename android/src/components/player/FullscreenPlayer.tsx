@@ -34,6 +34,9 @@ import {
   MoreHorizontal,
   X,
   Disc,
+  Maximize2,
+  Minimize2,
+  Square,
 } from 'lucide-react';
 
 export const FullscreenPlayer: React.FC = () => {
@@ -82,6 +85,8 @@ export const FullscreenPlayer: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [isAtmosphereActive, setIsAtmosphereActive] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isArtworkSheetOpen, setIsArtworkSheetOpen] = useState(false);
+  const [isImageLoaded, setIsImageLoaded] = useState(false);
   const [seekIndicator, setSeekIndicator] = useState<{ direction: 'forward' | 'backward'; timestamp: number } | null>(null);
   const [palette, setPalette] = useState<ArtworkPalette>({
     primary: '#8b5cf6',
@@ -91,13 +96,27 @@ export const FullscreenPlayer: React.FC = () => {
     accentRgb: [139, 92, 246],
   });
 
-  // Dynamically calculate responsive artwork size (72-78% of viewport width, 1:1 square, adapted to available height)
+  const artworkMode = useSettingsStore((state) => state.appearance.nowPlayingArtworkMode || 'balanced');
+  const setNowPlayingArtworkMode = useSettingsStore((state) => state.setNowPlayingArtworkMode);
+
+  useEffect(() => {
+    setIsImageLoaded(false);
+  }, [currentTrack?.id, currentTrack?.artwork]);
+
+  // Dynamically calculate responsive artwork size (Adapts to Compact, Balanced, or Full mode)
   const [artworkSize, setArtworkSize] = useState<number>(() => {
     if (typeof window === 'undefined') return 270;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const targetW = Math.min(vw * 0.75, 320);
-    const targetH = Math.max(140, vh - 340);
+    const mode = useSettingsStore.getState().appearance.nowPlayingArtworkMode || 'balanced';
+    const targetW =
+      mode === 'full'
+        ? Math.min(vw * 0.92, 420)
+        : mode === 'compact'
+        ? Math.min(vw * 0.50, 210)
+        : Math.min(vw * 0.72, 320);
+    const overhead = mode === 'full' ? 236 : mode === 'compact' ? 304 : 278;
+    const targetH = Math.max(120, vh - overhead);
     return Math.floor(Math.min(targetW, targetH));
   });
 
@@ -111,17 +130,32 @@ export const FullscreenPlayer: React.FC = () => {
       const safeTop = parseFloat(rootStyle.getPropertyValue('--safe-area-top')) || 0;
       const safeBottom = parseFloat(rootStyle.getPropertyValue('--safe-area-bottom')) || 0;
 
-      // Target width: 72% to 78% of available screen width (default 75vw), capped at 320px
-      const targetWidth = Math.min(vw * 0.75, 320);
+      let targetWidthRatio = 0.72;
+      let maxWidth = 320;
+      let nonArtworkOverhead = 278; // px
 
-      // Vertical space calculation: total height minus header (~52px), footer (~196px), safe areas, and margins (~36px)
-      // Total vertical overhead for player chrome: ~284px + safeTop + safeBottom
-      const nonArtworkOverhead = 284 + safeTop + safeBottom;
-      const availableHeight = Math.max(140, vh - nonArtworkOverhead);
+      if (artworkMode === 'full') {
+        targetWidthRatio = 0.92;
+        maxWidth = 420;
+        nonArtworkOverhead = 236; // compact footer spacing allows taller art
+      } else if (artworkMode === 'compact') {
+        targetWidthRatio = 0.50;
+        maxWidth = 210;
+        nonArtworkOverhead = 304; // extra room for song details and controls
+      } else {
+        // balanced (default)
+        targetWidthRatio = 0.72;
+        maxWidth = 320;
+        nonArtworkOverhead = 278;
+      }
 
-      // Must be a 1:1 square fitting both width and available vertical space
+      const targetWidth = Math.min(vw * targetWidthRatio, maxWidth);
+      const totalOverhead = nonArtworkOverhead + safeTop + safeBottom;
+      const availableHeight = Math.max(120, vh - totalOverhead);
+
       const optimalSize = Math.floor(Math.min(targetWidth, availableHeight));
-      setArtworkSize(Math.max(140, Math.min(320, optimalSize)));
+      const minCap = artworkMode === 'compact' ? 120 : artworkMode === 'full' ? 160 : 140;
+      setArtworkSize(Math.max(minCap, Math.min(maxWidth, optimalSize)));
     };
 
     calculateArtworkDimensions();
@@ -132,7 +166,7 @@ export const FullscreenPlayer: React.FC = () => {
       window.removeEventListener('resize', calculateArtworkDimensions);
       window.removeEventListener('orientationchange', calculateArtworkDimensions);
     };
-  }, []);
+  }, [artworkMode]);
 
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
@@ -170,6 +204,7 @@ export const FullscreenPlayer: React.FC = () => {
   const handleMinimize = () => {
     setFullscreenPlayerOpen(false);
     setIsMoreMenuOpen(false);
+    setIsArtworkSheetOpen(false);
   };
 
   const handleShare = async () => {
@@ -356,8 +391,23 @@ export const FullscreenPlayer: React.FC = () => {
               </span>
             </div>
 
-            {/* Right Action Buttons: Output Device + Share */}
+            {/* Right Action Buttons: Artwork Size Selector + Output Device + Share */}
             <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setIsArtworkSheetOpen(true)}
+                className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-90 flex items-center justify-center text-white/80 hover:text-white transition-all shadow-sm"
+                title={`Artwork Size: ${artworkMode.toUpperCase()}`}
+                aria-label="Artwork Size"
+              >
+                {artworkMode === 'compact' ? (
+                  <Minimize2 className="w-4 h-4 stroke-[2]" />
+                ) : artworkMode === 'full' ? (
+                  <Maximize2 className="w-4 h-4 stroke-[2]" />
+                ) : (
+                  <Square className="w-4 h-4 stroke-[2]" />
+                )}
+              </button>
+
               <button
                 onClick={() => setDevicePickerOpen(true)}
                 className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-90 flex items-center justify-center text-white/80 hover:text-white transition-all shadow-sm"
@@ -380,42 +430,64 @@ export const FullscreenPlayer: React.FC = () => {
         </header>
 
         {/* =========================================================================
-            2. MIDDLE SECTION: MODERATELY SIZED 1:1 SQUARE ALBUM ARTWORK (THE HERO)
-            72-78% width (75vw), strictly 1:1 square, object-contain, complete artwork visible,
-            responsive to available vertical height so it never pushes controls off-screen.
+            2. MIDDLE SECTION: ADAPTIVE 1:1 SQUARE ALBUM ARTWORK (THE HERO)
+            Three Modes:
+            - Full: 90-95% screen width (max 420px), immersive hero presentation
+            - Balanced: 65-75% screen width (max 320px), Apple Music proportions (Default)
+            - Compact: 45-55% screen width (max 210px), expanded space for metadata & controls
+            All modes strictly 1:1 square, object-contain, smooth crossfade, perfectly centered.
             ========================================================================= */}
         <main
-          className="relative z-20 flex-1 flex flex-col items-center justify-center px-4 min-h-0 py-1 sm:py-2 w-full max-w-md mx-auto"
+          className={`relative z-20 flex-1 flex flex-col items-center justify-center px-4 min-h-0 w-full max-w-md mx-auto transition-all duration-300 ease-out ${
+            artworkMode === 'full' ? 'py-0 sm:py-1' : artworkMode === 'compact' ? 'py-2 sm:py-3' : 'py-1 sm:py-2'
+          }`}
           onTouchStart={handleGestureTouchStart}
           onTouchEnd={handleGestureTouchEnd}
         >
           {fullPlayerTab === 'artwork' ? (
             <div className="w-full h-full flex flex-col items-center justify-center relative select-none">
-              {/* Perfectly Constrained 1:1 Square Artwork Card with Deep Natural Shadow */}
+              {/* Perfectly Constrained 1:1 Square Artwork Card with Mode-Adaptive Shadow */}
               <div
                 style={{
                   width: `${artworkSize}px`,
                   height: `${artworkSize}px`,
-                  maxWidth: '78vw',
+                  maxWidth: artworkMode === 'full' ? '92vw' : artworkMode === 'compact' ? '54vw' : '78vw',
                   maxHeight: '100%',
                 }}
-                className={`relative aspect-square rounded-2xl overflow-hidden bg-black/40 border border-white/[0.07] flex-shrink-0 transition-all duration-300 ease-out flex items-center justify-center ${
+                className={`relative aspect-square ${
+                  artworkMode === 'full' ? 'rounded-3xl' : 'rounded-2xl'
+                } overflow-hidden bg-black/40 border border-white/[0.07] flex-shrink-0 transition-all duration-300 ease-out flex items-center justify-center ${
                   isPlaying
-                    ? 'scale-100 shadow-[0_20px_45px_-10px_rgba(0,0,0,0.7)]'
+                    ? artworkMode === 'full'
+                      ? 'scale-100 shadow-[0_24px_50px_-10px_rgba(0,0,0,0.8)]'
+                      : artworkMode === 'compact'
+                      ? 'scale-100 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.55)]'
+                      : 'scale-100 shadow-[0_20px_45px_-10px_rgba(0,0,0,0.7)]'
                     : 'scale-[0.94] shadow-[0_10px_24px_-6px_rgba(0,0,0,0.5)] opacity-95'
                 }`}
               >
+                {/* Fallback skeleton/loader during image crossfade */}
+                {!isImageLoaded && (
+                  <div className="absolute inset-0 bg-white/[0.03] animate-pulse flex items-center justify-center pointer-events-none">
+                    <Disc className="w-10 h-10 text-white/10 animate-spin" style={{ animationDuration: '6s' }} />
+                  </div>
+                )}
+
                 <img
                   key={currentTrack.id}
                   src={highResArtwork}
                   alt={`${currentTrack.title} - ${currentTrack.artist}`}
-                  className="w-full h-full object-contain object-center select-none"
+                  onLoad={() => setIsImageLoaded(true)}
+                  className={`w-full h-full object-contain object-center select-none transition-opacity duration-300 ${
+                    isImageLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = generateAuraPlaceholder(
                       currentTrack.title,
                       currentTrack.artist,
                       palette.primary || '#8b5cf6'
                     );
+                    setIsImageLoaded(true);
                   }}
                 />
 
@@ -489,21 +561,32 @@ export const FullscreenPlayer: React.FC = () => {
 
         {/* =========================================================================
             BOTTOM SECTION: PROPORTIONAL CONTROLS
-            3. Song title & artist
-            4. Favourite & more options
-            5. Playback progress slider & timestamps
-            6. Shuffle, previous, play/pause, next, repeat
-            7. Compact Lyrics, Audio Quality & Queue shortcuts
+            Mode-Adaptive Spacing:
+            - Full: Compact gaps, smaller play button, maximum screen real estate for artwork
+            - Balanced: Standard Apple Music proportions (Default)
+            - Compact: Expanded gaps, larger typography, room for extra metadata
             ========================================================================= */}
         <footer
           style={{ paddingBottom: 'max(var(--safe-area-bottom, 0px), 14px)' }}
-          className="relative z-20 w-full max-w-md mx-auto px-6 flex flex-col gap-1 sm:gap-2 shrink-0 select-none"
+          className={`relative z-20 w-full max-w-md mx-auto px-6 flex flex-col shrink-0 select-none transition-all duration-300 ease-out ${
+            artworkMode === 'full'
+              ? 'gap-0.5 sm:gap-1'
+              : artworkMode === 'compact'
+              ? 'gap-1.5 sm:gap-2.5'
+              : 'gap-1 sm:gap-2'
+          }`}
         >
           {/* 3 & 4. TRACK INFORMATION ROW WITH FAVOURITE AND MORE OPTIONS */}
           <div className="flex items-center justify-between gap-3 pt-0.5">
             <div className="flex-1 min-w-0 pr-1">
               <h1
-                className="text-[20px] sm:text-[22px] font-bold text-white tracking-tight leading-snug truncate"
+                className={`font-bold text-white tracking-tight leading-snug truncate transition-all duration-300 ${
+                  artworkMode === 'full'
+                    ? 'text-[18px] sm:text-[20px]'
+                    : artworkMode === 'compact'
+                    ? 'text-[22px] sm:text-[24px]'
+                    : 'text-[20px] sm:text-[22px]'
+                }`}
                 title={currentTrack.title}
               >
                 {currentTrack.title}
@@ -516,10 +599,21 @@ export const FullscreenPlayer: React.FC = () => {
                   handleMinimize();
                   openArtistView(artistToken);
                 }}
-                className="text-[14px] sm:text-[15px] font-medium text-white/60 hover:text-white/85 transition-colors truncate mt-0.5 cursor-pointer active:opacity-60"
+                className={`font-medium text-white/60 hover:text-white/85 transition-colors truncate mt-0.5 cursor-pointer active:opacity-60 ${
+                  artworkMode === 'full'
+                    ? 'text-[13px] sm:text-[14px]'
+                    : artworkMode === 'compact'
+                    ? 'text-[15px] sm:text-[16px]'
+                    : 'text-[14px] sm:text-[15px]'
+                }`}
               >
                 {currentTrack.artist}
               </p>
+              {artworkMode === 'compact' && currentTrack.album && (
+                <p className="text-[11px] sm:text-[12px] text-white/40 truncate mt-0.5 font-normal">
+                  {currentTrack.album}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
@@ -556,7 +650,13 @@ export const FullscreenPlayer: React.FC = () => {
             showTime={true}
             variant="minimal"
             alwaysShowThumb={true}
-            className="my-0.5 sm:my-1"
+            className={
+              artworkMode === 'full'
+                ? 'my-0 sm:my-0.5'
+                : artworkMode === 'compact'
+                ? 'my-1 sm:my-1.5'
+                : 'my-0.5 sm:my-1'
+            }
           />
 
           {/* 6. PRIMARY PLAYBACK CONTROLS (SHUFFLE, PREV, PLAY/PAUSE, NEXT, REPEAT) */}
@@ -581,20 +681,48 @@ export const FullscreenPlayer: React.FC = () => {
               title="Previous Track"
               aria-label="Previous"
             >
-              <SkipBack className="w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none" />
+              <SkipBack
+                className={
+                  artworkMode === 'full'
+                    ? 'w-6 h-6 sm:w-7 sm:h-7 fill-current stroke-none'
+                    : 'w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none'
+                }
+              />
             </button>
 
             {/* Large Central Play/Pause Button (Apple Music Crisp High-Contrast Style) */}
             <button
               onClick={togglePlay}
-              className="w-15 h-15 sm:w-16 sm:h-16 rounded-full flex items-center justify-center bg-white text-black active:scale-95 transition-all shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:bg-white/95"
+              className={`${
+                artworkMode === 'full'
+                  ? 'w-13 h-13 sm:w-14 sm:h-14'
+                  : artworkMode === 'compact'
+                  ? 'w-16 h-16 sm:w-17 sm:h-17'
+                  : 'w-15 h-15 sm:w-16 sm:h-16'
+              } rounded-full flex items-center justify-center bg-white text-black active:scale-95 transition-all shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:bg-white/95`}
               title={isPlaying ? 'Pause' : 'Play'}
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
               {isPlaying ? (
-                <Pause className="w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none" />
+                <Pause
+                  className={
+                    artworkMode === 'full'
+                      ? 'w-6 h-6 sm:w-7 sm:h-7 fill-current stroke-none'
+                      : artworkMode === 'compact'
+                      ? 'w-8 h-8 sm:w-8.5 sm:h-8.5 fill-current stroke-none'
+                      : 'w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none'
+                  }
+                />
               ) : (
-                <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none ml-1" />
+                <Play
+                  className={`${
+                    artworkMode === 'full'
+                      ? 'w-6 h-6 sm:w-7 sm:h-7'
+                      : artworkMode === 'compact'
+                      ? 'w-8 h-8 sm:w-8.5 sm:h-8.5'
+                      : 'w-7 h-7 sm:w-8 sm:h-8'
+                  } fill-current stroke-none ml-1`}
+                />
               )}
             </button>
 
@@ -605,7 +733,13 @@ export const FullscreenPlayer: React.FC = () => {
               title="Next Track"
               aria-label="Next"
             >
-              <SkipForward className="w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none" />
+              <SkipForward
+                className={
+                  artworkMode === 'full'
+                    ? 'w-6 h-6 sm:w-7 sm:h-7 fill-current stroke-none'
+                    : 'w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none'
+                }
+              />
             </button>
 
             {/* Repeat */}
@@ -627,7 +761,11 @@ export const FullscreenPlayer: React.FC = () => {
           </div>
 
           {/* 7. COMPACT SECONDARY SHORTCUTS (LYRICS, AUDIO QUALITY BADGE, QUEUE) */}
-          <div className="flex items-center justify-between px-6 pt-0.5 pb-0.5">
+          <div
+            className={`flex items-center justify-between px-6 ${
+              artworkMode === 'full' ? 'pt-0 pb-0.5' : artworkMode === 'compact' ? 'pt-1 pb-1' : 'pt-0.5 pb-0.5'
+            }`}
+          >
             {/* 1. Lyrics */}
             <button
               onClick={() => setFullPlayerTab(fullPlayerTab === 'live-lyrics' ? 'artwork' : 'live-lyrics')}
@@ -694,6 +832,32 @@ export const FullscreenPlayer: React.FC = () => {
                 >
                   <X className="w-5 h-5" />
                 </button>
+              </div>
+
+              {/* Artwork Size Segmented Selector */}
+              <div className="flex flex-col gap-2 p-3.5 rounded-2xl bg-white/[0.05] border border-white/10">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold tracking-wider text-white/70 uppercase">Artwork Size</span>
+                  <span className="text-[11px] font-medium text-white/50 capitalize">{artworkMode} Mode</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/40 border border-white/5">
+                  {(['compact', 'balanced', 'full'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      onClick={() => setNowPlayingArtworkMode(mode)}
+                      className={`py-2 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                        artworkMode === mode
+                          ? 'bg-white text-black shadow-md font-bold'
+                          : 'text-white/60 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      {mode === 'compact' && <Minimize2 className="w-3.5 h-3.5 stroke-[2.2]" />}
+                      {mode === 'balanced' && <Square className="w-3.5 h-3.5 stroke-[2.2]" />}
+                      {mode === 'full' && <Maximize2 className="w-3.5 h-3.5 stroke-[2.2]" />}
+                      <span className="capitalize">{mode}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
@@ -789,6 +953,97 @@ export const FullscreenPlayer: React.FC = () => {
                   <Radio className={`w-4 h-4 text-white/70 ${isRadioActive ? 'animate-pulse' : ''}`} />
                   <span>{isRadioActive ? 'Infinite Radio (Active • Tap to Stop)' : 'Start Infinite Radio'}</span>
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================================
+            ARTWORK LAYOUT SELECTION SHEET (APPLE SHEET STYLE)
+            ========================================================================= */}
+        {isArtworkSheetOpen && (
+          <div
+            onClick={() => setIsArtworkSheetOpen(false)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#13141c]/95 border-t border-white/15 rounded-t-3xl p-6 flex flex-col gap-4 shadow-2xl backdrop-blur-2xl animate-in slide-in-from-bottom duration-250"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                <div>
+                  <h3 className="text-base font-bold text-white">Album Artwork Size</h3>
+                  <p className="text-xs text-white/60">Choose your preferred player layout</p>
+                </div>
+                <button
+                  onClick={() => setIsArtworkSheetOpen(false)}
+                  className="p-2 rounded-full hover:bg-white/10 text-white/60 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                {(
+                  [
+                    {
+                      id: 'compact',
+                      title: 'Compact',
+                      badge: '45–55% Width',
+                      description: 'Expands vertical space for song details, typography and controls',
+                      icon: <Minimize2 className="w-5 h-5 stroke-[2.2]" />,
+                    },
+                    {
+                      id: 'balanced',
+                      title: 'Balanced',
+                      badge: 'Default • 65–75% Width',
+                      description: 'Apple Music proportions balancing artwork focus with sleek controls',
+                      icon: <Square className="w-5 h-5 stroke-[2.2]" />,
+                    },
+                    {
+                      id: 'full',
+                      title: 'Full',
+                      badge: '90–95% Width',
+                      description: 'Immersive album cover art taking full width of the screen',
+                      icon: <Maximize2 className="w-5 h-5 stroke-[2.2]" />,
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => {
+                      setNowPlayingArtworkMode(opt.id);
+                      setIsArtworkSheetOpen(false);
+                    }}
+                    className={`flex items-center justify-between p-3.5 rounded-2xl border text-left transition-all active:scale-[0.98] ${
+                      artworkMode === opt.id
+                        ? 'bg-white/15 border-white/30 text-white shadow-lg'
+                        : 'bg-white/[0.04] border-white/5 text-white/80 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div
+                        className={`p-2.5 rounded-xl ${
+                          artworkMode === opt.id ? 'bg-white text-black' : 'bg-white/10 text-white'
+                        }`}
+                      >
+                        {opt.icon}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-white">{opt.title}</span>
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-white/10 text-white/70 uppercase tracking-wider">
+                            {opt.badge}
+                          </span>
+                        </div>
+                        <p className="text-xs text-white/50 mt-0.5 truncate">{opt.description}</p>
+                      </div>
+                    </div>
+                    {artworkMode === opt.id && (
+                      <Check className="w-5 h-5 text-emerald-400 shrink-0 ml-2" />
+                    )}
+                  </button>
+                ))}
               </div>
             </div>
           </div>

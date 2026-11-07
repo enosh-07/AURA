@@ -14,6 +14,7 @@ export type SettingsCategory =
 
 export type ThemePreset = 'amoled-black' | 'midnight-purple' | 'ocean-blue' | 'emerald' | 'sunset';
 export type ThemeMode = 'dynamic' | 'preset';
+export type ArtworkPresentationMode = 'full' | 'balanced' | 'compact';
 
 export interface GeneralPreferences {
   defaultLandingView: 'home' | 'library' | 'studio' | 'search';
@@ -34,6 +35,7 @@ export interface AppearancePreferences {
   reducedMotion: boolean;
   visualizerMode: VisualizerMode;
   visualizerIntensity: number;
+  nowPlayingArtworkMode: ArtworkPresentationMode;
 }
 
 export interface LibraryPreferences {
@@ -61,6 +63,7 @@ interface SettingsStoreState {
   setSearchQuery: (query: string) => void;
   updateGeneral: (updates: Partial<GeneralPreferences>) => void;
   updateAppearance: (updates: Partial<AppearancePreferences>) => void;
+  setNowPlayingArtworkMode: (mode: ArtworkPresentationMode) => void;
   updateLibrary: (updates: Partial<LibraryPreferences>) => void;
   updateGestures: (updates: Partial<GesturePreferences>) => void;
   resetAllSettings: () => void;
@@ -87,6 +90,7 @@ const DEFAULT_APPEARANCE: AppearancePreferences = {
   reducedMotion: false,
   visualizerMode: 'bars',
   visualizerIntensity: 1.0,
+  nowPlayingArtworkMode: 'balanced',
 };
 
 const DEFAULT_LIBRARY: LibraryPreferences = {
@@ -198,6 +202,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
 
       return { appearance: newAppearance, lastSavedTimestamp: Date.now() };
     });
+  },
+
+  setNowPlayingArtworkMode: (mode: ArtworkPresentationMode) => {
+    get().updateAppearance({ nowPlayingArtworkMode: mode });
   },
 
   updateLibrary: (updates) => {
