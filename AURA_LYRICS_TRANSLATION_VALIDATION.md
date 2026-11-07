@@ -99,3 +99,4 @@ $ npm run android:sync
 - **Audio Quality Engine:** Lossless/Hi-Res delivered telemetry and Audio Lab EQ configurations are preserved.
 - **Rule of Hooks Compliance:** All React hooks in `FullscreenPlayer.tsx` are declared prior to early conditional returns, preventing Error #300.
 - **Copyright & Licensing:** Only authorized lyrics content is rendered; original lyrics remain accessible at all times.
+

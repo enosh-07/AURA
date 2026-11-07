@@ -135,3 +135,4 @@ In [`IntegratedLyricsPanel.tsx`](file:///C:/Users/benos/Desktop/AURA/android/src
 1. **Hash Invalidation:** Cache keys incorporate a hash of the original lyrics text (`track.id__hash__lang__en`). If the track's lyrics are updated from standard to synchronized, the cache is automatically invalidated.
 2. **Cancellation Token:** Each translation dispatch generates a unique token `track.id_timestamp`. If the track changes during an asynchronous translation request, the callback detects `this.activeRequestToken !== currentToken` and discards the result.
 3. **No Network on Position Updates:** Playback scrubber ticks only update active line index calculations in memory; network requests are never issued on timestamp updates.
+

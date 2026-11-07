@@ -201,7 +201,7 @@ public class AuraPlaybackService extends MediaSessionService {
                 .build();
 
         // 4. Initialize native hardware Audio Effects Manager and attach to active player session
-        audioEffectsManager = new AuraAudioEffectsManager();
+        audioEffectsManager = new AuraAudioEffectsManager(this);
         int initialSessionId = player.getAudioSessionId();
         if (initialSessionId > 0) {
             audioEffectsManager.attachToSession(initialSessionId);

@@ -1,4 +1,4 @@
-import { NativeExoPlayer, checkIsExoPlayerAvailable, type LiveStreamFormat, type AudioRouteInfo } from '../platform/nativeExoPlayer';
+import { NativeExoPlayer, checkIsExoPlayerAvailable, type LiveStreamFormat, type AudioRouteInfo, type NativeEqualizerCapabilities } from '../platform/nativeExoPlayer';
 import { isAndroid } from '../platform/platform';
 import { Track, AudioLabSettings, QualityPreference, QualityTier, DataUsageReport } from '../types/audio';
 import { apiClient, API_HOST } from '../services/apiClient';
@@ -1546,20 +1546,53 @@ export class AudioEngine {
 
     if (s.isBypassed || this.isBitPerfect || this.playbackMode === 'clean') {
       NativeExoPlayer.setEqualizerEnabled({ enabled: false }).catch(() => {});
-    } else {
-      NativeExoPlayer.setEqualizerEnabled({ enabled: true }).catch(() => {});
-      if (Array.isArray(s.bands)) {
-        NativeExoPlayer.setEqualizerBands({ bands: s.bands }).catch(() => {});
-      }
-      if (typeof s.bassBoost === 'number') {
-        NativeExoPlayer.setBassBoost({ strength: Math.max(0, Math.min(1, s.bassBoost / 12.0)) }).catch(() => {});
-      }
-      if (typeof s.stereoWidth === 'number') {
-        NativeExoPlayer.setVirtualizer({ strength: Math.max(0, Math.min(1, (s.stereoWidth - 1.0) / 1.0)) }).catch(() => {});
-      }
+      NativeExoPlayer.setBassBoost({ strength: 0.0 }).catch(() => {});
+      NativeExoPlayer.setVirtualizer({ strength: 0.0 }).catch(() => {});
+      NativeExoPlayer.setPreamp({ gainDb: 0.0 }).catch(() => {});
       if (s.preset) {
         NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
       }
+    } else {
+      NativeExoPlayer.setEqualizerEnabled({ enabled: true }).catch(() => {});
+
+      // 1. Calculate bass boost strength (0.0 to 1.0)
+      if (typeof s.bassBoost === 'number') {
+        const bassStrength = s.bassBoost > 1.0 ? Math.min(1.0, s.bassBoost / 10.0) : Math.max(0.0, s.bassBoost);
+        NativeExoPlayer.setBassBoost({ strength: bassStrength }).catch(() => {});
+      }
+
+      // 2. Calculate virtualizer strength (0.0 to 1.0)
+      if (typeof s.stereoWidth === 'number') {
+        const virtStrength = s.stereoWidth > 1.0 ? Math.min(1.0, (s.stereoWidth - 1.0) / 0.65) : 0.0;
+        NativeExoPlayer.setVirtualizer({ strength: virtStrength }).catch(() => {});
+      }
+
+      // 3. Hardware Preamp (clamped >= 0 to avoid LoudnessEnhancer crash)
+      if (typeof s.preampGain === 'number') {
+        NativeExoPlayer.setPreamp({ gainDb: Math.max(0.0, s.preampGain) }).catch(() => {});
+      }
+
+      // 4. Equalizer preset metadata tag
+      if (s.preset) {
+        NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
+        if (s.intensity && typeof (NativeExoPlayer as any).setEqualizerIntensity === 'function') {
+          (NativeExoPlayer as any).setEqualizerIntensity({ intensity: s.intensity }).catch(() => {});
+        }
+      }
+
+      // 5. Equalizer 10-ISO Band gains (Authoritative)
+      if (Array.isArray(s.bands)) {
+        NativeExoPlayer.setEqualizerBands({ bands: s.bands }).catch(() => {});
+      }
+    }
+  }
+
+  public async confirmNativeAudioEffects(): Promise<NativeEqualizerCapabilities | null> {
+    if (!this.isExoPlayerSupported) return null;
+    try {
+      return await NativeExoPlayer.confirmAudioEffectsApplied();
+    } catch {
+      return null;
     }
   }
 

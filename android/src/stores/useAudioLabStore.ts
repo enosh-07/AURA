@@ -37,7 +37,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Balanced audiophile sound with controlled punchy bass and natural vocal presence',
     badge: 'REFERENCE',
     isBypassed: false,
-    baseBands: [4.0, 3.0, 1.5, -0.5, 0.0, 1.0, 2.0, 2.5, 3.5, 4.0],
+    baseBands: [3.5, 3.0, 1.5, -1.0, -0.5, 1.0, 2.5, 2.0, 3.0, 3.5],
     bassBoost: 2.5,
     treble: 2.0,
     stereoWidth: 1.15,
@@ -49,8 +49,8 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Powerful low-frequency extension without muddying vocals or acoustic instruments',
     badge: 'BASS',
     isBypassed: false,
-    baseBands: [6.5, 5.5, 3.5, 1.0, 0.0, -0.5, -0.5, 0.5, 1.0, 1.5],
-    bassBoost: 5.0,
+    baseBands: [8.0, 7.0, 4.5, 1.5, -1.5, -1.5, 0.0, 0.5, 1.0, 1.5],
+    bassBoost: 8.5,
     treble: 0.5,
     stereoWidth: 1.1,
     reverbLevel: 0.02,
@@ -61,7 +61,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Elevated vocal frequencies and intelligibility with smooth, sibilance-free highs',
     badge: 'VOCAL',
     isBypassed: false,
-    baseBands: [-1.5, -1.0, 0.0, 1.5, 3.0, 4.0, 3.5, 2.0, 1.0, 0.0],
+    baseBands: [-3.0, -2.5, -2.5, -2.0, 1.0, 3.5, 5.0, 4.0, 1.5, -0.5],
     bassBoost: 0,
     treble: 1.5,
     stereoWidth: 1.05,
@@ -73,9 +73,9 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Carefully tuned clarity and tonal balance for strings, brass, and percussion',
     badge: 'DETAIL',
     isBypassed: false,
-    baseBands: [1.5, 2.0, 1.5, 0.0, 1.0, 2.0, 3.0, 3.5, 4.0, 4.5],
+    baseBands: [1.5, 2.0, 1.0, 0.0, 1.0, 2.0, 3.0, 3.5, 4.5, 6.0],
     bassBoost: 1.0,
-    treble: 3.0,
+    treble: 3.5,
     stereoWidth: 1.25,
     reverbLevel: 0.08,
   },
@@ -85,7 +85,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Wider acoustic soundstage with subtle spatial expansion and depth',
     badge: 'SPATIAL',
     isBypassed: false,
-    baseBands: [2.5, 2.0, 1.0, 0.0, 0.5, 1.5, 2.5, 3.0, 3.5, 4.0],
+    baseBands: [2.5, 2.0, 1.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.5, 4.0],
     bassBoost: 2.0,
     treble: 2.5,
     stereoWidth: 1.45,
@@ -249,9 +249,24 @@ export const EQ_PRESETS: EQPreset[] = [
   },
 ];
 
+export interface AudioLabNativeStatus {
+  isNativeApplied: boolean;
+  audioSessionId: number | null;
+  activePreset: string | null;
+  intensity: IntensityLevel | string;
+  clippingPreventionActive: boolean;
+  headroomCompensationDb: number;
+  spatialBinauralActive: boolean;
+  spatializerSupported: boolean;
+  spatializerEnabled: boolean;
+  virtualizationMode: string;
+}
+
 interface AudioLabStoreState {
   settings: AudioLabSettings;
   customPresets: EQPreset[];
+  nativeStatus: AudioLabNativeStatus;
+  refreshNativeStatus: () => Promise<void>;
   abState: {
     stateA: AudioLabSettings;
     stateB: AudioLabSettings;
@@ -399,10 +414,44 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
     intensity: (initialSettings.intensity as IntensityLevel) || 'balanced',
     playbackMode: initialSettings.isBypassed ? 'clean' : 'enhanced',
     customPresets: initialCustomPresets,
+    nativeStatus: {
+      isNativeApplied: false,
+      audioSessionId: null,
+      activePreset: initialSettings.preset || 'Original',
+      intensity: (initialSettings.intensity as IntensityLevel) || 'balanced',
+      clippingPreventionActive: false,
+      headroomCompensationDb: 0,
+      spatialBinauralActive: false,
+      spatializerSupported: false,
+      spatializerEnabled: false,
+      virtualizationMode: 'OFF',
+    },
     abState: {
       stateA: initialSettings,
       stateB: initialSettings,
       activeSlot: 'A',
+    },
+
+    refreshNativeStatus: async () => {
+      try {
+        const caps = await audioEngine.confirmNativeAudioEffects();
+        if (caps) {
+          set({
+            nativeStatus: {
+              isNativeApplied: true,
+              audioSessionId: caps.audioSessionId || null,
+              activePreset: caps.currentPreset || null,
+              intensity: caps.intensity || get().intensity,
+              clippingPreventionActive: !!caps.clippingPreventionActive,
+              headroomCompensationDb: caps.headroomCompensationDb || 0,
+              spatialBinauralActive: !!caps.isBinauralForced || !!caps.spatializer?.binauralVirtualizationActive,
+              spatializerSupported: !!caps.spatializer?.supported,
+              spatializerEnabled: !!caps.spatializer?.enabled,
+              virtualizationMode: caps.virtualizationMode || (caps.isBinauralForced ? 'BINAURAL' : 'OFF'),
+            },
+          });
+        }
+      } catch {}
     },
 
     // Mode Toggle
@@ -452,6 +501,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     // Simple Mode: Intensity Selector (low, balanced, high)
@@ -498,6 +548,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     // Advanced: EQ Mode (graphic vs parametric)
@@ -507,6 +558,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     // Advanced: Individual Graphic Band Gain
@@ -523,6 +575,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated, playbackMode: 'enhanced' });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setParametricNode: (index, updates) => {
@@ -543,6 +596,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setTreble: (treble) => {
@@ -551,6 +605,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setMidrange: (mid) => {
@@ -573,6 +628,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated, playbackMode: 'enhanced' });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setPreampGain: (gain) => {
@@ -582,6 +638,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setStereoPan: (pan) => {
@@ -590,6 +647,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setStereoWidth: (width) => {
@@ -598,6 +656,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setReverbLevel: (reverb) => {
@@ -606,6 +665,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setReverbSize: (size) => {
@@ -614,6 +674,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setCompressor: (compressor) => {
@@ -625,6 +686,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setLimiterEnabled: (enabled) => {
@@ -633,6 +695,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     setPlaybackMode: (mode) => {
@@ -643,6 +706,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       audioEngine.setPlaybackMode(mode);
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     toggleBypass: () => {
@@ -655,6 +719,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     applyPreset: (presetName) => {
@@ -731,6 +796,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     // A/B Comparison
@@ -782,6 +848,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       set({ settings: updated, playbackMode: updated.isBypassed ? 'clean' : 'enhanced' });
       audioEngine.applyAudioLabSettings(updated);
       persistSettings(updated);
+      get().refreshNativeStatus?.().catch?.(() => {});
     },
 
     loadCloudPresets: async () => {

@@ -66,6 +66,7 @@ export interface NativeEqualizerCapabilities {
   isEnabled: boolean;
   audioSessionId: number;
   currentPreset: string;
+  intensity?: string;
   bassBoostStrength: number;
   virtualizerStrength: number;
   preampGainDb: number;
@@ -80,6 +81,19 @@ export interface NativeEqualizerCapabilities {
   headroomCompensationDb?: number;
   effectivePreampDb?: number;
   clippingPreventionActive?: boolean;
+  isOriginalBypassed?: boolean;
+  systemEqBypassed?: boolean;
+  isBinauralForced?: boolean;
+  virtualizationMode?: string;
+  spatializer?: {
+    supported: boolean;
+    available: boolean;
+    enabled: boolean;
+    immersiveLevel: number;
+    headTrackingSupported: boolean;
+    binauralVirtualizationActive: boolean;
+  };
+  applied?: boolean;
 }
 
 export interface AudioRouteInfo {
@@ -128,7 +142,19 @@ export interface AuraExoPlayerPluginInterface {
   setEqualizerEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   setEqualizerBands(options: { bands: number[] }): Promise<{ applied: boolean }>;
   setEqualizerBandGain(options: { band: number; gainDb: number }): Promise<{ band: number; gainDb: number }>;
-  setEqualizerPreset(options: { preset: string }): Promise<{ preset: string }>;
+  setEqualizerPreset(options: { preset: string; intensity?: string }): Promise<{ preset: string; intensity?: string }>;
+  setEqualizerIntensity(options: { intensity: string }): Promise<{ intensity: string }>;
+  confirmAudioEffectsApplied(): Promise<NativeEqualizerCapabilities & { applied: boolean }>;
+  isSpatialAudioSupported(): Promise<{
+    supported: boolean;
+    available: boolean;
+    enabled: boolean;
+    immersiveLevel: number;
+    headTrackingSupported: boolean;
+    binauralVirtualizationActive: boolean;
+  }>;
+  setSpatialAudioEnabled(options: { enabled: boolean }): Promise<{ spatialAudioEnabled: boolean; virtualizationStrength: number }>;
+  setSpatialAudioIntensity(options: { intensity: number }): Promise<{ intensity: number }>;
   setBassBoost(options: { strength: number }): Promise<{ strength: number }>;
   setVirtualizer(options: { strength: number }): Promise<{ strength: number }>;
   setPreamp(options: { gainDb: number }): Promise<{ gainDb: number }>;

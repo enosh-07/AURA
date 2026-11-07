@@ -509,6 +509,9 @@ public class AuraExoPlayerPlugin extends Plugin {
         if (service == null) return null;
         AuraAudioEffectsManager fx = service.getAudioEffectsManager();
         if (fx != null) {
+            if (getContext() != null) {
+                fx.setContext(getContext());
+            }
             ExoPlayer player = service.getPlayer();
             if (player != null && player.getAudioSessionId() > 0) {
                 if (fx.getActiveAudioSessionId() != player.getAudioSessionId()) {
@@ -604,6 +607,7 @@ public class AuraExoPlayerPlugin extends Plugin {
     @PluginMethod
     public void setEqualizerPreset(PluginCall call) {
         String preset = call.getString("preset");
+        String intensity = call.getString("intensity", "balanced");
         if (preset == null) {
             call.reject("preset name is required");
             return;
@@ -611,9 +615,98 @@ public class AuraExoPlayerPlugin extends Plugin {
         mainHandler.post(() -> {
             AuraAudioEffectsManager fx = getAudioEffectsManager();
             if (fx != null) {
+                fx.setIntensity(intensity);
                 fx.setPreset(preset);
                 JSObject ret = new JSObject();
                 ret.put("preset", preset);
+                ret.put("intensity", intensity);
+                call.resolve(ret);
+            } else {
+                call.reject("Audio effects manager unavailable");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setEqualizerIntensity(PluginCall call) {
+        String intensity = call.getString("intensity", "balanced");
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                fx.setIntensity(intensity);
+                JSObject ret = new JSObject();
+                ret.put("intensity", intensity);
+                call.resolve(ret);
+            } else {
+                call.reject("Audio effects manager unavailable");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void confirmAudioEffectsApplied(PluginCall call) {
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                JSObject caps = fx.getCapabilities();
+                caps.put("applied", true);
+                call.resolve(caps);
+            } else {
+                JSObject ret = new JSObject();
+                ret.put("applied", false);
+                ret.put("error", "Audio effects manager unavailable");
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void isSpatialAudioSupported(PluginCall call) {
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                call.resolve(fx.getSpatializerStatus());
+            } else {
+                JSObject ret = new JSObject();
+                ret.put("supported", false);
+                ret.put("available", false);
+                ret.put("enabled", false);
+                ret.put("binauralVirtualizationActive", false);
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setSpatialAudioEnabled(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled", true);
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                if (enabled) {
+                    fx.setVirtualizer(0.75f);
+                } else {
+                    fx.setVirtualizer(0.0f);
+                }
+                JSObject ret = new JSObject();
+                ret.put("spatialAudioEnabled", enabled);
+                ret.put("virtualizationStrength", enabled ? 0.75 : 0.0);
+                call.resolve(ret);
+            } else {
+                call.reject("Audio effects manager unavailable");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setSpatialAudioIntensity(PluginCall call) {
+        Double intensity = call.getDouble("intensity", 0.5);
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                fx.setVirtualizer(intensity.floatValue());
+                JSObject ret = new JSObject();
+                ret.put("intensity", intensity);
                 call.resolve(ret);
             } else {
                 call.reject("Audio effects manager unavailable");

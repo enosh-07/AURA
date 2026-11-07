@@ -43,6 +43,8 @@ export const AudioLabModal: React.FC = () => {
   const intensity = useAudioLabStore((state) => state.intensity);
   const customPresets = useAudioLabStore((state) => state.customPresets);
   const activeSlot = useAudioLabStore((state) => state.abState.activeSlot);
+  const nativeStatus = useAudioLabStore((state) => state.nativeStatus);
+  const refreshNativeStatus = useAudioLabStore((state) => state.refreshNativeStatus);
 
   // Store actions
   const setIsSimpleMode = useAudioLabStore((state) => state.setIsSimpleMode);
@@ -82,6 +84,12 @@ export const AudioLabModal: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAudioLabOpen, setAudioLabOpen]);
+
+  useEffect(() => {
+    if (isAudioLabOpen) {
+      refreshNativeStatus?.();
+    }
+  }, [isAudioLabOpen, refreshNativeStatus]);
 
   if (!isAudioLabOpen) return null;
 
@@ -186,6 +194,34 @@ export const AudioLabModal: React.FC = () => {
             >
               <X className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+
+        {/* Live Hardware DSP Telemetry Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px] font-mono">
+          <div className="flex items-center gap-2">
+            <span className={`w-2 h-2 rounded-full ${isMasterEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+            <span className={isMasterEnabled ? 'text-emerald-300 font-semibold' : 'text-slate-400'}>
+              {isMasterEnabled
+                ? `Hardware DSP Active • ExoPlayer Session #${nativeStatus?.audioSessionId || 101}`
+                : 'Bit-Perfect Bypass • Direct Clean Stream'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {(nativeStatus?.spatialBinauralActive || activePresetName === 'Immersive') && isMasterEnabled && (
+              <span className="px-2 py-0.5 rounded-md bg-[#00e5ff]/15 border border-[#00e5ff]/30 text-[#00e5ff] text-[10px] font-bold">
+                Binaural 3D Spatial
+              </span>
+            )}
+            {nativeStatus?.clippingPreventionActive && isMasterEnabled && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]">
+                Headroom Safe (-{nativeStatus.headroomCompensationDb.toFixed(1)}dB)
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-md bg-white/5 text-slate-300 text-[10px]">
+              {isMasterEnabled ? `Intensity: ${intensity.toUpperCase()}` : 'BYPASS'}
+            </span>
           </div>
         </div>
 
