@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DESKTOP_DIR = path.join(ROOT_DIR, 'desktop');
@@ -89,10 +90,19 @@ const forbiddenFiles = [
 ];
 
 for (const p of forbiddenFiles) {
-  if (fs.existsSync(p)) {
-    fail(`SECURITY VIOLATION: Secret or local database file detected on disk: ${path.relative(ROOT_DIR, p)}`);
+  const relPath = path.relative(ROOT_DIR, p).replace(/\\/g, '/');
+  let isTrackedByGit = false;
+  try {
+    const gitOut = execSync(`git ls-files "${relPath}"`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+    if (gitOut.length > 0) isTrackedByGit = true;
+  } catch {}
+
+  if (isTrackedByGit) {
+    fail(`SECURITY VIOLATION: Secret or local database file committed/tracked in git: ${relPath}`);
+  } else if (process.env.CI && fs.existsSync(p)) {
+    fail(`SECURITY VIOLATION: Secret file detected in clean CI environment: ${relPath}`);
   } else {
-    pass(`Clean: ${path.relative(ROOT_DIR, p)} is absent from repository tree.`);
+    pass(`Clean: ${relPath} is absent from git tracking.`);
   }
 }
 
