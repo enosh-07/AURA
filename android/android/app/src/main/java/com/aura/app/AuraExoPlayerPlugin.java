@@ -32,6 +32,7 @@ public class AuraExoPlayerPlugin extends Plugin {
 
     private static final String TAG = "AuraExoPlayerPlugin";
     private static AuraExoPlayerPlugin activeInstance;
+    private static volatile boolean isExplicitlyLoading = false;
 
     private Handler mainHandler;
     private Runnable progressRunnable;
@@ -80,6 +81,7 @@ public class AuraExoPlayerPlugin extends Plugin {
             return;
         }
 
+        String mediaId = call.getString("mediaId", call.getString("trackId", url));
         String title = call.getString("title", "Unknown Title");
         String artist = call.getString("artist", "Unknown Artist");
         String album = call.getString("album", "AURA Master");
@@ -96,19 +98,20 @@ public class AuraExoPlayerPlugin extends Plugin {
                 mainHandler.postDelayed(() -> {
                     ExoPlayer p2 = getPlayer();
                     if (p2 != null) {
-                        loadIntoPlayer(p2, url, title, artist, album, artwork, positionMs, autoplay, call);
+                        loadIntoPlayer(p2, mediaId, url, title, artist, album, artwork, positionMs, autoplay, call);
                     } else {
                         call.reject("AuraPlaybackService player could not be initialized");
                     }
                 }, 150);
                 return;
             }
-            loadIntoPlayer(player, url, title, artist, album, artwork, positionMs, autoplay, call);
+            loadIntoPlayer(player, mediaId, url, title, artist, album, artwork, positionMs, autoplay, call);
         });
     }
 
     private void loadIntoPlayer(
             ExoPlayer player,
+            String mediaId,
             String url,
             String title,
             String artist,
@@ -119,7 +122,9 @@ public class AuraExoPlayerPlugin extends Plugin {
             PluginCall call
     ) {
         try {
+            isExplicitlyLoading = true;
             if (url == null || url.trim().isEmpty()) {
+                isExplicitlyLoading = false;
                 call.reject("Audio URL cannot be empty");
                 return;
             }
@@ -140,10 +145,14 @@ public class AuraExoPlayerPlugin extends Plugin {
                 } catch (Exception ignored) {}
             }
 
-            MediaItem mediaItem = new MediaItem.Builder()
+            MediaItem.Builder mediaItemBuilder = new MediaItem.Builder()
                     .setUri(Uri.parse(finalUrl))
-                    .setMediaMetadata(metaBuilder.build())
-                    .build();
+                    .setMediaMetadata(metaBuilder.build());
+
+            if (mediaId != null && !mediaId.isEmpty()) {
+                mediaItemBuilder.setMediaId(mediaId);
+            }
+            MediaItem mediaItem = mediaItemBuilder.build();
 
             AuraPlaybackService service = AuraPlaybackService.getInstance();
             if (service != null) {
@@ -170,12 +179,17 @@ public class AuraExoPlayerPlugin extends Plugin {
 
             JSObject ret = new JSObject();
             ret.put("loaded", true);
+            ret.put("mediaId", mediaId);
             ret.put("url", url);
             ret.put("audioSessionId", currentSessionId);
             call.resolve(ret);
         } catch (Exception e) {
             Log.e(TAG, "Error loading media into ExoPlayer: " + e.getMessage(), e);
             call.reject("Failed to load media item: " + e.getMessage());
+        } finally {
+            mainHandler.postDelayed(() -> {
+                isExplicitlyLoading = false;
+            }, 400);
         }
     }
 
@@ -187,6 +201,7 @@ public class AuraExoPlayerPlugin extends Plugin {
             return;
         }
 
+        String mediaId = call.getString("mediaId", call.getString("trackId", url));
         String title = call.getString("title", "Upcoming Track");
         String artist = call.getString("artist", "Unknown Artist");
         String album = call.getString("album", "AURA Master");
@@ -216,20 +231,25 @@ public class AuraExoPlayerPlugin extends Plugin {
                     } catch (Exception ignored) {}
                 }
 
-                MediaItem nextMediaItem = new MediaItem.Builder()
+                MediaItem.Builder nextMediaItemBuilder = new MediaItem.Builder()
                         .setUri(Uri.parse(finalUrl))
-                        .setMediaMetadata(metaBuilder.build())
-                        .build();
+                        .setMediaMetadata(metaBuilder.build());
+
+                if (mediaId != null && !mediaId.isEmpty()) {
+                    nextMediaItemBuilder.setMediaId(mediaId);
+                }
+                MediaItem nextMediaItem = nextMediaItemBuilder.build();
 
                 // If playlist already has a lookahead item at index 1, replace it
                 if (player.getMediaItemCount() > 1) {
                     player.removeMediaItem(1);
                 }
                 player.addMediaItem(nextMediaItem);
-                Log.i(TAG, "Native ExoPlayer preloaded next track: " + title + " (playlist count: " + player.getMediaItemCount() + ")");
+                Log.i(TAG, "Native ExoPlayer preloaded next track: " + title + " (mediaId: " + mediaId + ", playlist count: " + player.getMediaItemCount() + ")");
 
                 JSObject ret = new JSObject();
                 ret.put("preloaded", true);
+                ret.put("mediaId", mediaId);
                 ret.put("title", title);
                 call.resolve(ret);
             } catch (Exception e) {
@@ -740,6 +760,7 @@ public class AuraExoPlayerPlugin extends Plugin {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("reason", reason);
+        data.put("mediaId", (mediaItem != null && mediaItem.mediaId != null) ? mediaItem.mediaId : "");
         if (mediaItem != null && mediaItem.mediaMetadata != null) {
             data.put("title", mediaItem.mediaMetadata.title != null ? mediaItem.mediaMetadata.title.toString() : "");
             data.put("artist", mediaItem.mediaMetadata.artist != null ? mediaItem.mediaMetadata.artist.toString() : "");
@@ -755,6 +776,10 @@ public class AuraExoPlayerPlugin extends Plugin {
         activeInstance.notifyListeners("playbackStateChanged", data);
 
         if (state == Player.STATE_ENDED) {
+            if (isExplicitlyLoading) {
+                Log.d(TAG, "Suppressed false trackEnded event during explicit media load");
+                return;
+            }
             JSObject endData = new JSObject();
             endData.put("ended", true);
             activeInstance.notifyListeners("trackEnded", endData);

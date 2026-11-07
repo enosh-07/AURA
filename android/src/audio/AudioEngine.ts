@@ -40,7 +40,7 @@ export class AudioEngine {
   public onBufferingCallback?: (isBuffering: boolean) => void;
   public onPlayingChangedCallback?: (isPlaying: boolean) => void;
   public onEndedCallback?: () => void;
-  public onMediaItemTransitionCallback?: (event: { reason: number; title?: string; artist?: string; album?: string }) => void;
+  public onMediaItemTransitionCallback?: (event: { reason: number; mediaId?: string; title?: string; artist?: string; album?: string }) => void;
   public onMediaSessionActionCallback?: (action: string, seekTime?: number) => void;
 
   // Real-time Buffering & Network Telemetry
@@ -329,6 +329,7 @@ export class AudioEngine {
     try {
       NativeExoPlayer.setNextMediaItem({
         url: track.audioUrl,
+        mediaId: track.id,
         title: track.title,
         artist: track.artist,
         album: track.album || 'AURA Master',
@@ -1017,6 +1018,7 @@ export class AudioEngine {
         try {
           await NativeExoPlayer.load({
             url: srcUrl,
+            mediaId: track.id,
             title,
             artist,
             album,

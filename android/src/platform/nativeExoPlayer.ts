@@ -94,13 +94,14 @@ export interface AuraExoPlayerPluginInterface {
   isAvailable(): Promise<{ available: boolean; engine: string; version: string }>;
   load(options: {
     url: string;
+    mediaId?: string;
     title: string;
     artist: string;
     album: string;
     artwork?: string;
     positionMs?: number;
     autoplay?: boolean;
-  }): Promise<{ loaded: boolean; url: string; audioSessionId?: number }>;
+  }): Promise<{ loaded: boolean; url: string; mediaId?: string; audioSessionId?: number }>;
   play(): Promise<{ playing: boolean }>;
   pause(): Promise<{ paused: boolean }>;
   seekTo(options: { positionMs: number }): Promise<{ seeked: boolean; positionMs: number }>;
@@ -118,11 +119,12 @@ export interface AuraExoPlayerPluginInterface {
   setPreamp(options: { gainDb: number }): Promise<{ gainDb: number }>;
   setNextMediaItem(options: {
     url: string;
+    mediaId?: string;
     title?: string;
     artist?: string;
     album?: string;
     artwork?: string;
-  }): Promise<{ preloaded: boolean; title?: string }>;
+  }): Promise<{ preloaded: boolean; mediaId?: string; title?: string }>;
   setRepeatMode(options: { mode: 'off' | 'one' | 'all' }): Promise<{ repeatMode: string }>;
   setShuffleModeEnabled(options: { enabled: boolean }): Promise<{ shuffleModeEnabled: boolean }>;
   release(): Promise<{ released: boolean }>;
@@ -148,7 +150,7 @@ export interface AuraExoPlayerPluginInterface {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'mediaItemTransition',
-    listenerFunc: (event: { reason: number; title?: string; artist?: string; album?: string }) => void
+    listenerFunc: (event: { reason: number; mediaId?: string; title?: string; artist?: string; album?: string }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'mediaSessionAction',

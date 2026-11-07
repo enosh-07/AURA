@@ -173,6 +173,7 @@ export interface Track {
   isFavorite?: boolean;
   previewUrl?: string;
   isPreview?: boolean;
+  canonical_track_id?: string;
 
   // Genuine Lossless Audio System Fields
   codec?: string;

@@ -371,7 +371,7 @@ export const ArtistView: React.FC = () => {
           <div className="flex items-center gap-2 text-slate-300">
             <BadgeCheck className={`w-4 h-4 ${completeness?.status === 'COMPLETE_WITHIN_AVAILABLE_PROVIDERS' ? 'text-[var(--aura-accent,#00e5ff)]' : 'text-amber-400'}`} />
             <span>
-              <strong>{completeness?.status || 'COMPLETE_WITHIN_AVAILABLE_PROVIDERS'}</strong>: {discographyReport.pagination.total_releases_indexed} releases & {allTracks.length} tracks indexed across {completeness?.provider_coverage?.join(' & ') || 'JioSaavn & iTunes'} ({Math.round((completeness?.confidence || 0.95) * 100)}% coverage)
+              <strong>Catalogue Coverage: {completeness?.status === 'COMPLETE_WITHIN_AVAILABLE_PROVIDERS' ? 'Verified Complete' : 'Standard Catalogue'}</strong> • {discographyReport.pagination.total_releases_indexed} releases & {allTracks.length} tracks indexed in AURA catalogue ({Math.round((completeness?.confidence || 0.95) * 100)}% verified)
             </span>
           </div>
 

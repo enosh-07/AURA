@@ -22,6 +22,7 @@ import {
 import { shareContent, createTrackShareUrl } from '../../platform';
 import { useCapability } from '../../hooks/usePlatform';
 import { useDownloadStore } from '../../stores/useDownloadStore';
+import { trackIntelligenceService } from '../../services/trackIntelligence.service';
 
 interface TrackRowProps {
   track: Track;
@@ -60,7 +61,11 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   const [showMenu, setShowMenu] = useState(false);
   const [showPlaylistSubmenu, setShowPlaylistSubmenu] = useState(false);
 
-  const isCurrent = currentTrack?.id === track.id;
+  const isCurrent = !!currentTrack && (
+    currentTrack.id === track.id ||
+    (!!currentTrack.canonical_track_id && currentTrack.canonical_track_id === track.canonical_track_id) ||
+    trackIntelligenceService.areTracksEquivalent(currentTrack, track)
+  );
 
   const handlePlayClick = (e: React.MouseEvent) => {
     e.stopPropagation();

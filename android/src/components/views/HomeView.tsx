@@ -12,6 +12,7 @@ import { classifyTrackMood, TrackMood } from '../../utils/moodHelper';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { releaseRadarService, ReleaseRadarItem } from '../../services/releaseRadar.service';
 import { useFeatureFlag } from '../../services/featureFlags.service';
+import { trackIntelligenceService } from '../../services/trackIntelligence.service';
 import { SectionHeader } from '../design-system/SectionHeader';
 import { EditorialHero } from '../design-system/EditorialHero';
 import {
@@ -301,7 +302,11 @@ export const HomeView: React.FC = () => {
     explanation?: string,
     onSelect?: () => void
   ) => {
-    const isCurrent = currentTrack?.id === track.id;
+    const isCurrent = !!currentTrack && (
+      currentTrack.id === track.id ||
+      (!!currentTrack.canonical_track_id && currentTrack.canonical_track_id === track.canonical_track_id) ||
+      trackIntelligenceService.areTracksEquivalent(currentTrack, track)
+    );
     return (
       <div
         key={track.id}

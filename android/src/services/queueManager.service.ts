@@ -13,6 +13,7 @@ import { playbackLogger } from '../utils/playbackLogger';
 import { audioEventAdapter } from '../audio/AudioEventAdapter';
 import { audioEngine } from '../audio/AudioEngine';
 import { useSettingsStore } from '../stores/useSettingsStore';
+import { trackIntelligenceService } from './trackIntelligence.service';
 
 export interface QueueSnapshot {
   currentTrack: Track | null;
@@ -209,12 +210,28 @@ export class QueueManagerService {
     // 2. Set up context queue preserving exact order
     if (sourceTracks && sourceTracks.length > 0) {
       this.contextQueue = [...sourceTracks];
-      const foundIdx = this.contextQueue.findIndex((t) => t.id === track.id);
-      this.contextIndex = foundIdx !== -1 ? foundIdx : 0;
+      let foundIdx = this.contextQueue.findIndex((t) => t.id === track.id);
+      if (foundIdx === -1) {
+        foundIdx = this.contextQueue.findIndex((t) => trackIntelligenceService.areTracksEquivalent(t, track));
+      }
+      if (foundIdx !== -1) {
+        this.contextIndex = foundIdx;
+      } else {
+        this.contextQueue.unshift(track);
+        this.contextIndex = 0;
+      }
     } else if (context.tracks && context.tracks.length > 0) {
       this.contextQueue = [...context.tracks];
-      const foundIdx = this.contextQueue.findIndex((t) => t.id === track.id);
-      this.contextIndex = foundIdx !== -1 ? foundIdx : 0;
+      let foundIdx = this.contextQueue.findIndex((t) => t.id === track.id);
+      if (foundIdx === -1) {
+        foundIdx = this.contextQueue.findIndex((t) => trackIntelligenceService.areTracksEquivalent(t, track));
+      }
+      if (foundIdx !== -1) {
+        this.contextIndex = foundIdx;
+      } else {
+        this.contextQueue.unshift(track);
+        this.contextIndex = 0;
+      }
     } else {
       // Single track mode
       this.contextQueue = [track];

@@ -33,6 +33,7 @@ describe('PHASE 1: Single Playback Coordinator & Queue Lookahead Integrity', () 
   };
 
   beforeEach(() => {
+    playbackCoordinator.resetTimestampsForTesting();
     queueManager.clearAllQueues();
     queueManager.setRepeat('off');
     queueManager.setShuffle(false);
@@ -150,6 +151,20 @@ describe('PHASE 1: Single Playback Coordinator & Queue Lookahead Integrity', () 
       expect(useAudioStore.getState().currentTrack?.id).toBe('track_002');
     });
 
+    it('ignores REASON_SEEK when target is the current track (prevents skipping during seek/load)', async () => {
+      await queueManager.play(t1, trackList, { context: albumContext });
+
+      playbackCoordinator.handleNativeTransition({
+        reason: 2, // MEDIA_ITEM_TRANSITION_REASON_SEEK
+        title: t1.title, // Event is for the current track t1
+        artist: t1.artist,
+      });
+
+      // Must remain strictly on t1
+      expect(queueManager.getSnapshot().currentTrack?.id).toBe('track_001');
+      expect(useAudioStore.getState().currentTrack?.id).toBe('track_001');
+    });
+
     it('ignores REASON_PLAYLIST_CHANGED (reason = 3) to prevent premature skipping on manual load', async () => {
       await queueManager.play(t1, trackList, { context: albumContext });
 
@@ -165,7 +180,22 @@ describe('PHASE 1: Single Playback Coordinator & Queue Lookahead Integrity', () 
     });
   });
 
-  describe('4. Track-Ended Debouncing', () => {
+  describe('4. Track-Ended Debouncing & Manual Selection Guards', () => {
+    it('suppresses dying trackEnded events emitted within 1500ms of manual selection', async () => {
+      const advanceSpy = vi.spyOn(queueManager, 'advanceNextTrack');
+
+      // User manually selects t1
+      await playbackCoordinator.requestPlayback(t1, trackList, { context: albumContext });
+
+      // Dying trackEnded event from previous player teardown arrives immediately
+      playbackCoordinator.handleTrackEnded();
+
+      // Must NOT advance queue because of manual selection guard
+      expect(advanceSpy).not.toHaveBeenCalled();
+
+      advanceSpy.mockRestore();
+    });
+
     it('debounces rapid duplicate ended events', () => {
       const advanceSpy = vi.spyOn(queueManager, 'advanceNextTrack');
 

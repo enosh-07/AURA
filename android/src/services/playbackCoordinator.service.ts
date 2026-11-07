@@ -26,6 +26,8 @@ export class PlaybackCoordinatorService {
   // Monotonic Request ID tracking
   private activeRequestId = 0;
   private lastEndedTimestamp = 0;
+  private lastManualSelectionTimestamp = 0;
+  private authoritativeSelectedTrackId: string | null = null;
   private readonly ENDED_DEBOUNCE_MS = 600;
 
   private isInitialized = false;
@@ -79,6 +81,8 @@ export class PlaybackCoordinatorService {
    */
   public async requestPlayback(track: Track, newQueue?: Track[], options?: PlayTrackOptions): Promise<void> {
     const requestId = ++this.activeRequestId;
+    this.lastManualSelectionTimestamp = Date.now();
+    this.authoritativeSelectedTrackId = track.id;
 
     playbackLogger.log('COORDINATOR_REQUEST', {
       requestId,
@@ -95,6 +99,11 @@ export class PlaybackCoordinatorService {
     });
   }
 
+  public resetTimestampsForTesting(): void {
+    this.lastManualSelectionTimestamp = 0;
+    this.lastEndedTimestamp = 0;
+  }
+
   /**
    * Handles authoritative native MediaItem transitions from AndroidX Media3 ExoPlayer.
    *
@@ -103,19 +112,33 @@ export class PlaybackCoordinatorService {
    * Reason 3 = MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED (Manual setMediaItem - ignored)
    * Reason 0 = MEDIA_ITEM_TRANSITION_REASON_REPEAT (Track looped via Repeat One)
    */
-  public handleNativeTransition(event: { reason: number; title?: string; artist?: string; album?: string }): void {
+  public handleNativeTransition(event: { reason: number; mediaId?: string; title?: string; artist?: string; album?: string }): void {
     if (!event) return;
 
     playbackLogger.log('NATIVE_TRANSITION', {
       reason: event.reason,
       title: event.title,
       artist: event.artist,
+      mediaId: event.mediaId,
     }, 'info');
 
     if (event.reason === 1 || event.reason === 2) {
-      // The native player has smoothly transitioned to the lookahead track.
-      // We advance React queue state without triggering a redundant audio reload!
-      this.syncNativeLookaheadTransition(event.reason === 1 ? 'auto' : 'seek');
+      // The native player has smoothly transitioned to a media item.
+      // Only advance if the transition event target matches the upcoming track
+      // or definitely differs from the currently active track.
+      const upcomingTrack = queueManager.getNextUpcomingTrack();
+      const currentTrack = useAudioStore.getState().currentTrack;
+      const isUpcomingTrack = !!upcomingTrack && (
+        (!!event.mediaId && event.mediaId === upcomingTrack.id) ||
+        (!!event.title && event.title === upcomingTrack.title) ||
+        (!event.mediaId && !event.title && event.reason === 1) ||
+        (!!currentTrack && !!event.mediaId && event.mediaId !== currentTrack.id) ||
+        (!!currentTrack && !!event.title && event.title !== currentTrack.title)
+      );
+
+      if (isUpcomingTrack) {
+        this.syncNativeLookaheadTransition(event.reason === 1 ? 'auto' : 'seek');
+      }
     } else if (event.reason === 0) {
       // Repeat One looped
       const cur = useAudioStore.getState().currentTrack;
@@ -181,6 +204,11 @@ export class PlaybackCoordinatorService {
    */
   public handleTrackEnded(): void {
     const now = Date.now();
+    // Guard against dying trackEnded events emitted during previous track teardown or manual load
+    if (now - this.lastManualSelectionTimestamp < 1500) {
+      console.log('[PlaybackCoordinator] Suppressed false trackEnded event shortly after manual track selection');
+      return;
+    }
     if (now - this.lastEndedTimestamp < this.ENDED_DEBOUNCE_MS) {
       return;
     }

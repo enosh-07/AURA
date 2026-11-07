@@ -207,7 +207,7 @@ export const AudioQualityPanel: React.FC = () => {
       description: 'Bit-perfect audio playback without compression loss (FLAC).',
       icon: ShieldCheck,
       disabled: !isLosslessAvailable,
-      disabledReason: 'Genuine lossless stream is not supplied by provider for this track.',
+      disabledReason: 'Bit-perfect lossless source is not available in the catalogue for this track.',
     },
   ];
 
@@ -231,9 +231,9 @@ export const AudioQualityPanel: React.FC = () => {
   const providerLabel = currentTrack?.isLocal
     ? 'Local Audio Vault (Offline)'
     : currentTrack?.id.startsWith('saavn_')
-    ? 'Online Music Catalog'
+    ? 'AURA Online Catalogue'
     : currentTrack?.id.startsWith('itunes_')
-    ? 'Preview Audio Stream'
+    ? 'AURA Online Preview'
     : 'AURA Master Stream';
 
   // Truthful delivered tier label
