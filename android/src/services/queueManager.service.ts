@@ -814,13 +814,109 @@ export class QueueManagerService {
   }
 
   /**
-   * Returns the immediate next upcoming track across all tiers
+   * Returns the immediate next upcoming track across all tiers.
+   * Fully accounts for playOnce, repeat one, repeat all, and deterministic shuffle ordering.
    */
   public getNextUpcomingTrack(): Track | null {
+    if (this.playOnce) return null;
+    if (this.repeat === 'one' && this.currentTrack) return this.currentTrack;
+
     if (this.userQueue.length > 0) return this.userQueue[0];
-    if (this.contextIndex + 1 < this.contextQueue.length) return this.contextQueue[this.contextIndex + 1];
+
+    if (this.contextQueue.length > 0) {
+      if (this.shuffle) {
+        if (this.shuffledIndices.length === this.contextQueue.length) {
+          const nextShufflePointer = this.shufflePointer + 1;
+          if (nextShufflePointer < this.shuffledIndices.length) {
+            return this.contextQueue[this.shuffledIndices[nextShufflePointer]];
+          } else if (this.repeat === 'all') {
+            return this.contextQueue[this.shuffledIndices[0]];
+          }
+        }
+      } else {
+        const nextIdx = this.contextIndex + 1;
+        if (nextIdx < this.contextQueue.length) {
+          return this.contextQueue[nextIdx];
+        } else if (this.repeat === 'all') {
+          return this.contextQueue[0];
+        }
+      }
+    }
+
     if (this.recommendationQueue.length > 0) return this.recommendationQueue[0];
     return null;
+  }
+
+  /**
+   * Advances internal queue pointers when native Media3 ExoPlayer has already
+   * transitioned to the lookahead track. Does NOT call playTrackDelegate.
+   */
+  public advanceForNativeTransition(track: Track): void {
+    const fromTrack = this.currentTrack;
+
+    if (this.isRadioActive && fromTrack) {
+      import('./radio.service').then(({ radioService }) => {
+        radioService.markTrackPlayed(fromTrack.id);
+      }).catch(() => {});
+    }
+
+    if (this.repeat === 'one' && fromTrack) {
+      this.currentTrack = fromTrack;
+      this.notifyListeners();
+      return;
+    }
+
+    // 1. If upcoming was user queue
+    if (this.userQueue.length > 0 && this.userQueue[0].id === track.id) {
+      this.userQueue.shift();
+      this.currentTrack = track;
+      this.notifyListeners();
+      return;
+    }
+
+    // 2. If upcoming was context queue
+    if (this.contextQueue.length > 0) {
+      if (this.shuffle && this.shuffledIndices.length === this.contextQueue.length) {
+        this.shufflePointer++;
+        if (this.shufflePointer < this.shuffledIndices.length) {
+          this.contextIndex = this.shuffledIndices[this.shufflePointer];
+        } else if (this.repeat === 'all') {
+          this.generateShuffledOrder();
+          this.contextIndex = this.shuffledIndices[0];
+        }
+      } else {
+        const nextIdx = this.contextIndex + 1;
+        if (nextIdx < this.contextQueue.length) {
+          this.contextIndex = nextIdx;
+        } else if (this.repeat === 'all') {
+          this.contextIndex = 0;
+        }
+      }
+      this.currentTrack = track;
+      this.notifyListeners();
+
+      // Radio replenishment check
+      if (this.isRadioActive) {
+        const remainingUpcoming = this.contextQueue.length - this.contextIndex - 1;
+        if (remainingUpcoming < 3 && !this.isReplenishingRadio && !this.radioExhausted) {
+          import('./radio.service').then(({ radioService }) => {
+            radioService.replenishCurrentSession().catch(() => {});
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
+
+    // 3. If upcoming was recommendation queue
+    if (this.recommendationQueue.length > 0 && this.recommendationQueue[0].id === track.id) {
+      this.recommendationQueue.shift();
+      this.currentTrack = track;
+      this.notifyListeners();
+      return;
+    }
+
+    this.currentTrack = track;
+    this.notifyListeners();
   }
 
   private async prefetchCandidate(track: Track): Promise<void> {

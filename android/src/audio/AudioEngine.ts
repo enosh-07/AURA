@@ -413,7 +413,7 @@ export class AudioEngine {
           this.timeToFirstAudioMs = Math.round(performance.now() - this.streamStartTime);
         }
       } else if (e.state === 'ENDED') {
-        this.onEndedCallback?.();
+        // Handled authoritatively by trackEnded listener to prevent duplicate transition events
       }
     });
 

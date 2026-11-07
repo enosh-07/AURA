@@ -39,6 +39,7 @@ import { audioEventAdapter } from '../audio/AudioEventAdapter';
 import { lyricsService } from '../services/lyricsService';
 import { lyricsTranslationService } from '../services/lyricsTranslation.service';
 import { idbService } from '../services/idbStorage';
+import { playbackCoordinator } from '../services/playbackCoordinator.service';
 
 export interface DeliveredQuality {
   codec: string;
@@ -454,7 +455,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   },
 
   playTrack: async (track: Track, newQueue?: Track[], options?: PlayTrackOptions) => {
-    await queueManager.play(track, newQueue, options);
+    await playbackCoordinator.requestPlayback(track, newQueue, options);
   },
 
   startTrackRadio: async (track: Track) => {
@@ -1179,53 +1180,15 @@ audioEngine.onPlayingChangedCallback = (isPlaying) => {
 };
 
 audioEngine.onEndedCallback = () => {
-  const { sleepTimerAtEndOfSong, cancelSleepTimer, currentTrack, currentTime, duration } = useAudioStore.getState();
-  if (currentTrack) {
-    listeningEventService.onTrackEnded(currentTrack);
-  }
-  if (sleepTimerAtEndOfSong) {
-    cancelSleepTimer();
-    audioEngine.pause();
-    useAudioStore.setState({ isPlaying: false });
-    if (currentTrack) {
-      mediaControls.update({
-        track: currentTrack,
-        isPlaying: false,
-        positionSec: currentTime,
-        durationSec: duration || currentTrack.duration,
-      });
-    }
-  } else {
-    audioEventAdapter.notifyEnded();
-  }
+  playbackCoordinator.handleTrackEnded();
 };
 
 audioEngine.onMediaItemTransitionCallback = (event) => {
-  console.info('[useAudioStore] Native ExoPlayer mediaItemTransition:', event);
-  // CRITICAL FIX: Only advance naturally when ExoPlayer signals automatic progression (reason = 1: MEDIA_ITEM_TRANSITION_REASON_AUTO).
-  // Reason 3 = MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED (manual selection/setMediaItem - DO NOT ADVANCE)
-  // Reason 2 = MEDIA_ITEM_TRANSITION_REASON_SEEK
-  // Reason 0 = MEDIA_ITEM_TRANSITION_REASON_REPEAT
-  if (event && event.reason === 1) {
-    queueManager.advanceNextTrack('natural').catch((err) => {
-      console.warn('[useAudioStore] Error advancing track on natural mediaItemTransition:', err);
-    });
-  }
+  playbackCoordinator.handleNativeTransition(event);
 };
 
 audioEngine.onMediaSessionActionCallback = (action, seekTime) => {
-  const store = useAudioStore.getState();
-  if (action === 'next') {
-    store.nextTrack();
-  } else if (action === 'prev') {
-    store.prevTrack();
-  } else if (action === 'play') {
-    if (!store.isPlaying) store.togglePlay();
-  } else if (action === 'pause') {
-    if (store.isPlaying) store.togglePlay();
-  } else if (action === 'seek' && typeof seekTime === 'number') {
-    store.seek(seekTime);
-  }
+  playbackCoordinator.handleMediaSessionAction(action, seekTime);
 };
 
 // Fallback: Bind HTML5 audio element events to state for desktop/web

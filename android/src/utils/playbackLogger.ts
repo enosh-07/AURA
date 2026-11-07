@@ -30,7 +30,10 @@ export type PlaybackEventType =
   | 'PLAY_ONCE_COMPLETED'
   | 'RADIO_START'
   | 'RADIO_REPLENISHED'
-  | 'RADIO_STOP';
+  | 'RADIO_STOP'
+  | 'COORDINATOR_REQUEST'
+  | 'NATIVE_TRANSITION'
+  | 'SYNC_LOOKAHEAD';
 
 export interface PlaybackLogPayload {
   trackId?: string;
@@ -42,7 +45,7 @@ export interface PlaybackLogPayload {
   toTrackId?: string;
   queueType?: 'user' | 'context' | 'recommendation' | 'repeat';
   remainingCount?: number;
-  reason?: string;
+  reason?: string | number;
   seedTrackId?: string;
   seedArtist?: string;
   candidatesCount?: number;
