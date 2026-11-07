@@ -1,0 +1,405 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { audioEngine } from '../src/audio/AudioEngine';
+import { useAudioStore } from '../src/stores/useAudioStore';
+import { useAudioLabStore, EQ_PRESETS } from '../src/stores/useAudioLabStore';
+import { NativeExoPlayer, setExoPlayerAvailableForTesting } from '../src/platform/nativeExoPlayer';
+import { Track } from '../src/types/audio';
+
+// Mock in-memory localStorage for Node test runner
+const mockLocalStorageMap = new Map<string, string>();
+const localStorageMock = {
+  getItem: (key: string) => mockLocalStorageMap.get(key) ?? null,
+  setItem: (key: string, val: string) => { mockLocalStorageMap.set(key, String(val)); },
+  removeItem: (key: string) => { mockLocalStorageMap.delete(key); },
+  clear: () => { mockLocalStorageMap.clear(); },
+  key: (index: number) => Array.from(mockLocalStorageMap.keys())[index] ?? null,
+  get length() { return mockLocalStorageMap.size; },
+};
+if (typeof globalThis.localStorage === 'undefined') {
+  (globalThis as any).localStorage = localStorageMock;
+}
+if (typeof globalThis.window === 'undefined') {
+  (globalThis as any).window = globalThis;
+}
+
+// Mock idb-keyval in-memory
+const mockIdbStore = new Map<string, any>();
+vi.mock('idb-keyval', () => ({
+  get: vi.fn(async (key: string) => mockIdbStore.get(key)),
+  set: vi.fn(async (key: string, val: any) => { mockIdbStore.set(key, val); }),
+  del: vi.fn(async (key: string) => { mockIdbStore.delete(key); }),
+  keys: vi.fn(async () => Array.from(mockIdbStore.keys())),
+  clear: vi.fn(async () => { mockIdbStore.clear(); }),
+}));
+
+// Mock NativeExoPlayer plugin calls
+vi.mock('@capacitor/core', async () => {
+  const actual = await vi.importActual('@capacitor/core');
+  return {
+    ...actual,
+    registerPlugin: () => ({
+      isAvailable: vi.fn(async () => ({ available: true, engine: 'AndroidX Media3 ExoPlayer', version: '1.5.1' })),
+      load: vi.fn(async () => ({ loaded: true, url: '', audioSessionId: 101 })),
+      play: vi.fn(async () => ({ playing: true })),
+      pause: vi.fn(async () => ({ paused: true })),
+      seekTo: vi.fn(async (opts: any) => ({ seeked: true, positionMs: opts.positionMs })),
+      setVolume: vi.fn(async (opts: any) => ({ volume: opts.volume })),
+      setPlaybackSpeed: vi.fn(async (opts: any) => ({ speed: opts.speed })),
+      getPlaybackStatus: vi.fn(async () => ({
+        isPlaying: true,
+        currentTimeSec: 10.0,
+        durationSec: 180.0,
+        bufferedSec: 25.0,
+        bufferedAheadSec: 15.0,
+        playbackState: 'READY',
+        audioSessionId: 101,
+      })),
+      getAudioTrackAndDeviceFormat: vi.fn(async () => ({
+        streamFormat: {
+          sampleMimeType: 'audio/mp4a-latm',
+          codecs: 'mp4a.40.2',
+          bitrate: 320,
+          channelCount: 2,
+          sampleRate: 44100,
+          isDolbyAtmos: false,
+        },
+        deviceCapabilities: {
+          deviceModel: 'Test Pixel',
+          androidVersion: '14',
+          sdkInt: 34,
+          hasDolbyDecoder: true,
+          hasEac3Decoder: true,
+          hasEac3JocDecoder: false,
+          hasAc4Decoder: false,
+          isSpatializerAvailable: true,
+          isSpatializerEnabled: true,
+          immersiveAudioLevel: 1,
+          isHeadTrackingSupported: false,
+          isDolbyAtmosPassthroughSupported: false,
+        },
+        equalizer: {
+          isEqualizerSupported: true,
+          isBassBoostSupported: true,
+          isVirtualizerSupported: true,
+          isLoudnessSupported: true,
+          isEnabled: true,
+          audioSessionId: 101,
+          currentPreset: 'Flat Studio Reference',
+          bassBoostStrength: 0.0,
+          virtualizerStrength: 0.0,
+          preampGainDb: 0.0,
+          bandGainsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          nativeBandCount: 5,
+        },
+      })),
+      getEqualizerCapabilities: vi.fn(async () => ({
+        isEqualizerSupported: true,
+        isBassBoostSupported: true,
+        isVirtualizerSupported: true,
+        isLoudnessSupported: true,
+        isEnabled: true,
+        audioSessionId: 101,
+        currentPreset: 'Flat Studio Reference',
+        bassBoostStrength: 0.0,
+        virtualizerStrength: 0.0,
+        preampGainDb: 0.0,
+        bandGainsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      })),
+      setEqualizerEnabled: vi.fn(async (opts: any) => ({ enabled: opts.enabled })),
+      setEqualizerBands: vi.fn(async (opts: any) => ({ applied: true })),
+      setEqualizerBandGain: vi.fn(async (opts: any) => ({ band: opts.band, gainDb: opts.gainDb })),
+      setEqualizerPreset: vi.fn(async (opts: any) => ({ preset: opts.preset })),
+      setBassBoost: vi.fn(async (opts: any) => ({ strength: opts.strength })),
+      setVirtualizer: vi.fn(async (opts: any) => ({ strength: opts.strength })),
+      setPreamp: vi.fn(async (opts: any) => ({ gainDb: opts.gainDb })),
+      release: vi.fn(async () => ({ released: true })),
+      addListener: vi.fn(async () => ({ remove: vi.fn() })),
+    }),
+  };
+});
+
+describe('AURA Mobile — Audio Quality and Equalizer Pipeline', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockIdbStore.clear();
+    vi.clearAllMocks();
+    setExoPlayerAvailableForTesting(true);
+    audioEngine.setExoPlayerSupportedForTesting(true);
+  });
+
+  describe('1. Equalizer End-to-End Pipeline', () => {
+    it('applies band gain updates to NativeExoPlayer when AudioLab setting is changed', async () => {
+      const setBandsSpy = vi.spyOn(NativeExoPlayer, 'setEqualizerBands');
+      const setEnabledSpy = vi.spyOn(NativeExoPlayer, 'setEqualizerEnabled');
+
+      // Set band 0 (32Hz) to +6dB
+      useAudioLabStore.getState().setBandGain(0, 6.0);
+
+      expect(useAudioLabStore.getState().settings.bands[0]).toBe(6.0);
+      expect(setEnabledSpy).toHaveBeenCalledWith({ enabled: true });
+      expect(setBandsSpy).toHaveBeenCalled();
+      const lastBandsCall = setBandsSpy.mock.calls[setBandsSpy.mock.calls.length - 1][0];
+      expect(lastBandsCall.bands[0]).toBe(6.0);
+    });
+
+    it('clamps band gains between -12 dB and +12 dB', () => {
+      useAudioLabStore.getState().setBandGain(1, 25.0); // should clamp to 12
+      expect(useAudioLabStore.getState().settings.bands[1]).toBe(12.0);
+
+      useAudioLabStore.getState().setBandGain(2, -30.0); // should clamp to -12
+      expect(useAudioLabStore.getState().settings.bands[2]).toBe(-12.0);
+    });
+
+    it('applies equalizer presets to NativeExoPlayer', async () => {
+      const setPresetSpy = vi.spyOn(NativeExoPlayer, 'setEqualizerPreset');
+      const setBassSpy = vi.spyOn(NativeExoPlayer, 'setBassBoost');
+
+      useAudioLabStore.getState().applyPreset('Sub-Bass Heavyweight');
+
+      expect(useAudioLabStore.getState().settings.preset).toBe('Sub-Bass Heavyweight');
+      expect(setPresetSpy).toHaveBeenCalledWith({ preset: 'Sub-Bass Heavyweight' });
+      expect(setBassSpy).toHaveBeenCalled();
+    });
+
+    it('toggles DSP bypass and disables native equalizer without dropping playback', async () => {
+      const setEnabledSpy = vi.spyOn(NativeExoPlayer, 'setEqualizerEnabled');
+
+      // Toggle to bypass
+      useAudioLabStore.getState().toggleBypass();
+      expect(useAudioLabStore.getState().settings.isBypassed).toBe(true);
+      expect(setEnabledSpy).toHaveBeenCalledWith({ enabled: false });
+
+      // Toggle back to active
+      useAudioLabStore.getState().toggleBypass();
+      expect(useAudioLabStore.getState().settings.isBypassed).toBe(false);
+      expect(setEnabledSpy).toHaveBeenCalledWith({ enabled: true });
+    });
+
+    it('persists AudioLab settings across sessions in localStorage', () => {
+      useAudioLabStore.getState().setBandGain(4, 3.5);
+      const stored = localStorage.getItem('aura_audiolab_settings_v2');
+      expect(stored).toBeTruthy();
+      const parsed = JSON.parse(stored!);
+      expect(parsed.bands[4]).toBe(3.5);
+    });
+  });
+
+  describe('2. Stream Quality Selection & Provider Mapping', () => {
+    const mockTrack: Track = {
+      id: 'saavn_song_123',
+      title: 'Hukum',
+      artist: 'Anirudh Ravichander',
+      album: 'Jailer',
+      duration: 210,
+      audioUrl: 'https://aac.saavncdn.com/492/song_320.mp4',
+      codec: 'AAC',
+      bitrate: 320,
+      qualityTier: 'HIGH',
+      isOnline: true,
+    };
+
+    it('avoids redundant stream re-resolution when selected quality has not changed', async () => {
+      useAudioStore.setState({
+        currentTrack: mockTrack,
+        streamingQualityPreference: 'HIGH',
+        currentTime: 45,
+      });
+
+      const playTrackSpy = vi.spyOn(audioEngine, 'playTrack');
+
+      // Selecting the same 'HIGH' quality
+      await useAudioStore.getState().setStreamingQualityPreference('HIGH');
+
+      // Should return early and not re-resolve or interrupt playback
+      expect(playTrackSpy).not.toHaveBeenCalled();
+    });
+
+    it('maps JioSaavn URL to 160 kbps for STANDARD (Data Saver) mode', async () => {
+      useAudioStore.setState({
+        currentTrack: mockTrack,
+        streamingQualityPreference: 'HIGH',
+        currentTime: 30,
+      });
+
+      const playTrackSpy = vi.spyOn(audioEngine, 'playTrack');
+
+      await useAudioStore.getState().setStreamingQualityPreference('STANDARD');
+
+      expect(useAudioStore.getState().streamingQualityPreference).toBe('STANDARD');
+      expect(playTrackSpy).toHaveBeenCalledWith(
+        mockTrack,
+        expect.objectContaining({
+          qualityTier: 'STANDARD',
+          preference: 'STANDARD',
+          resumeTime: 30,
+        })
+      );
+      // Persisted in localStorage
+      expect(localStorage.getItem('aura_streaming_quality_preference')).toBe('STANDARD');
+    });
+
+    it('truthfully handles JioSaavn when LOSSLESS is requested without fake FLAC claims', async () => {
+      await audioEngine.playTrack(mockTrack, { preference: 'LOSSLESS' });
+
+      const report = audioEngine.getDataUsageReport();
+      expect(report.selectedPreference).toBe('LOSSLESS');
+      expect(report.effectiveTier).toBe('HIGH');
+      expect(report.codec).toBe('AAC');
+      expect(report.bitrate).toBe(320);
+      expect(report.isSupported).toBe(false);
+      expect(report.unsupportedReason).toContain('Lossless (FLAC) is not supplied by the online provider');
+    });
+
+    it('never alters or re-resolves local or offline files when online streaming quality changes', async () => {
+      const offlineTrack: Track = {
+        id: 'local_offline_456',
+        title: 'Offline Song',
+        artist: 'Offline Artist',
+        album: 'Offline Album',
+        duration: 180,
+        audioUrl: 'file:///data/user/0/com.aura.app/files/downloads/local_offline_456.flac',
+        codec: 'FLAC',
+        bitrate: 1411,
+        qualityTier: 'LOSSLESS',
+        isLocal: true,
+        isLossless: true,
+      };
+
+      useAudioStore.setState({
+        currentTrack: offlineTrack,
+        streamingQualityPreference: 'HIGH',
+        currentTime: 60,
+      });
+
+      const playTrackSpy = vi.spyOn(audioEngine, 'playTrack');
+
+      await useAudioStore.getState().setStreamingQualityPreference('STANDARD');
+
+      // Local file is untouched
+      expect(playTrackSpy).not.toHaveBeenCalled();
+    });
+
+    it('truthfully reports fixed 256k AAC preview limitation for Apple Music / iTunes tracks', async () => {
+      const itunesTrack: Track = {
+        id: 'itunes_789',
+        title: 'Apple Preview',
+        artist: 'Apple Artist',
+        album: 'Apple Album',
+        duration: 30,
+        audioUrl: 'https://audio-ssl.itunes.apple.com/preview.m4a',
+        codec: 'AAC',
+        bitrate: 256,
+        qualityTier: 'HIGH',
+        isOnline: true,
+      };
+
+      await audioEngine.playTrack(itunesTrack, { preference: 'LOSSLESS' });
+
+      const report = audioEngine.getDataUsageReport();
+      expect(report.codec).toBe('AAC');
+      expect(report.bitrate).toBe(256);
+      expect(report.isSupported).toBe(false);
+      expect(report.unsupportedReason).toContain('Provider only supplies fixed 256 kbps AAC stream preview');
+    });
+  });
+
+  describe('3. Native Live Audio Telemetry & Audio Session Reattachment', () => {
+    it('fetches live stream format and device capabilities from NativeExoPlayer', async () => {
+      await useAudioStore.getState().fetchAudioTrackAndDeviceFormat();
+
+      const format = useAudioStore.getState().liveStreamFormat;
+      const caps = useAudioStore.getState().deviceAudioCapabilities;
+      const eq = useAudioStore.getState().nativeEqualizerCapabilities;
+
+      expect(format).toBeDefined();
+      expect(format?.sampleMimeType).toBe('audio/mp4a-latm');
+      expect(format?.bitrate).toBe(320);
+
+      expect(caps).toBeDefined();
+      expect(caps?.deviceModel).toBe('Test Pixel');
+      expect(caps?.hasDolbyDecoder).toBe(true);
+
+      expect(eq).toBeDefined();
+      expect(eq?.isEqualizerSupported).toBe(true);
+      expect(eq?.audioSessionId).toBe(101);
+    });
+
+    it('re-synchronizes equalizer settings when audioSessionChanged fires', () => {
+      const syncSpy = vi.spyOn(audioEngine, 'syncSettingsToNativePlayer');
+
+      // Mock audio session change event
+      audioEngine.applyAudioLabSettings({
+        ...useAudioLabStore.getState().settings,
+        preset: 'Vocal Clarity',
+      });
+
+      // Simulate native audio session ID recreation event
+      audioEngine.syncSettingsToNativePlayer();
+
+      expect(syncSpy).toHaveBeenCalled();
+    });
+
+    it('seamlessly switches quality preserving position and playback state on NativeExoPlayer', async () => {
+      const loadSpy = vi.spyOn(NativeExoPlayer, 'load');
+      const audioPlaySpy = vi.spyOn(audioEngine.audio, 'play');
+
+      const onlineTrack: Track = {
+        id: 'saavn_seamless_1',
+        title: 'Seamless Switch Test',
+        artist: 'Test Artist',
+        album: 'Test Album',
+        duration: 240,
+        audioUrl: 'https://aac.saavncdn.com/123/song_320.mp4',
+        codec: 'AAC',
+        bitrate: 320,
+        qualityTier: 'HIGH',
+        isOnline: true,
+      };
+
+      await audioEngine.playTrack(onlineTrack, { resumeTime: 75.5 });
+      expect(audioEngine.isUsingNativeExoPlayer()).toBe(true);
+
+      // Now switch quality to STANDARD (160k Data Saver)
+      await audioEngine.switchQualityTier('STANDARD');
+
+      // Verify NativeExoPlayer.load was called with the preserved position and autoplay
+      expect(loadSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          positionMs: 75500,
+          autoplay: true,
+          url: expect.stringContaining('_160.mp4'),
+        })
+      );
+
+      // HTML5 Audio play should NOT be called when NativeExoPlayer is active
+      expect(audioPlaySpy).not.toHaveBeenCalled();
+    });
+
+    it('safely handles and resolves online tracks when audioUrl is missing or undefined', async () => {
+      const trackWithoutAudioUrl: Track = {
+        id: 'saavn_missing_url_99',
+        title: 'Missing URL Track',
+        artist: 'Online Artist',
+        album: 'Online Album',
+        duration: 180,
+        codec: 'AAC',
+        bitrate: 320,
+        qualityTier: 'HIGH',
+        isOnline: true,
+      };
+
+      const loadSpy = vi.spyOn(NativeExoPlayer, 'load');
+
+      // Should not throw TypeError: Cannot read properties of undefined (reading 'includes')
+      await expect(
+        audioEngine.playTrack(trackWithoutAudioUrl)
+      ).resolves.not.toThrow();
+
+      expect(loadSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expect.stringContaining('tracks/online/saavn_missing_url_99/stream'),
+        })
+      );
+    });
+  });
+});

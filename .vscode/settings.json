@@ -5,6 +5,9 @@
     "**/.metadata/**",
     "**/archetype-resources/**",
     "**/META-INF/maven/**",
+    "android",
+    "android/**",
+    "**/android",
     "**/android/**"
   ],
   "java.import.gradle.enabled": false,

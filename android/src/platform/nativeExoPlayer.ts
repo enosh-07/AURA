@@ -1,0 +1,185 @@
+import { registerPlugin, PluginListenerHandle } from '@capacitor/core';
+import { isAndroid } from './platform';
+import type { Track } from '../types/audio';
+
+export interface PlaybackStatus {
+  isPlaying: boolean;
+  currentTimeSec: number;
+  durationSec: number;
+  bufferedSec: number;
+  bufferedAheadSec: number;
+  playbackState: 'IDLE' | 'BUFFERING' | 'READY' | 'ENDED';
+  audioSessionId?: number;
+}
+
+export interface PositionUpdateEvent {
+  currentTimeSec: number;
+  durationSec: number;
+  bufferedSec: number;
+  bufferedAheadSec: number;
+  isPlaying: boolean;
+}
+
+export interface PlaybackStateEvent {
+  state: 'IDLE' | 'BUFFERING' | 'READY' | 'ENDED';
+}
+
+export interface IsPlayingEvent {
+  isPlaying: boolean;
+}
+
+export interface PlaybackErrorEvent {
+  errorCode: number;
+  errorMessage: string;
+}
+
+
+export interface DeviceAudioCapabilities {
+  deviceModel: string;
+  androidVersion: string;
+  sdkInt: number;
+  hasDolbyDecoder: boolean;
+  hasEac3Decoder: boolean;
+  hasEac3JocDecoder: boolean;
+  hasAc4Decoder: boolean;
+  isSpatializerAvailable: boolean;
+  isSpatializerEnabled: boolean;
+  immersiveAudioLevel: number;
+  isHeadTrackingSupported: boolean;
+  isDolbyAtmosPassthroughSupported: boolean;
+}
+
+export interface LiveStreamFormat {
+  sampleMimeType: string;
+  codecs: string;
+  bitrate: number;
+  channelCount: number;
+  sampleRate: number;
+  isDolbyAtmos: boolean;
+}
+
+export interface NativeEqualizerCapabilities {
+  isEqualizerSupported: boolean;
+  isBassBoostSupported: boolean;
+  isVirtualizerSupported: boolean;
+  isLoudnessSupported: boolean;
+  isEnabled: boolean;
+  audioSessionId: number;
+  currentPreset: string;
+  bassBoostStrength: number;
+  virtualizerStrength: number;
+  preampGainDb: number;
+  initError?: string;
+  bandGainsDb: number[];
+  nativeBandCount?: number;
+  nativeMinLevelDb?: number;
+  nativeMaxLevelDb?: number;
+  nativeCenterFreqsHz?: number[];
+  nativeBandLevelsDb?: number[];
+  nativePresets?: string[];
+}
+
+export interface AudioTrackAndDeviceFormat {
+  streamFormat: LiveStreamFormat;
+  deviceCapabilities: DeviceAudioCapabilities;
+  equalizer?: NativeEqualizerCapabilities;
+}
+
+export interface MediaSessionActionEvent {
+  action: 'next' | 'prev' | 'play' | 'pause' | 'seek';
+  seekTime?: number;
+}
+
+export interface AuraExoPlayerPluginInterface {
+  isAvailable(): Promise<{ available: boolean; engine: string; version: string }>;
+  load(options: {
+    url: string;
+    title: string;
+    artist: string;
+    album: string;
+    artwork?: string;
+    positionMs?: number;
+    autoplay?: boolean;
+  }): Promise<{ loaded: boolean; url: string; audioSessionId?: number }>;
+  play(): Promise<{ playing: boolean }>;
+  pause(): Promise<{ paused: boolean }>;
+  seekTo(options: { positionMs: number }): Promise<{ seeked: boolean; positionMs: number }>;
+  setVolume(options: { volume: number }): Promise<{ volume: number }>;
+  setPlaybackSpeed(options: { speed: number }): Promise<{ speed: number }>;
+  getPlaybackStatus(): Promise<PlaybackStatus>;
+  getAudioTrackAndDeviceFormat(): Promise<AudioTrackAndDeviceFormat>;
+  getEqualizerCapabilities(): Promise<NativeEqualizerCapabilities>;
+  setEqualizerEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  setEqualizerBands(options: { bands: number[] }): Promise<{ applied: boolean }>;
+  setEqualizerBandGain(options: { band: number; gainDb: number }): Promise<{ band: number; gainDb: number }>;
+  setEqualizerPreset(options: { preset: string }): Promise<{ preset: string }>;
+  setBassBoost(options: { strength: number }): Promise<{ strength: number }>;
+  setVirtualizer(options: { strength: number }): Promise<{ strength: number }>;
+  setPreamp(options: { gainDb: number }): Promise<{ gainDb: number }>;
+  setNextMediaItem(options: {
+    url: string;
+    title?: string;
+    artist?: string;
+    album?: string;
+    artwork?: string;
+  }): Promise<{ preloaded: boolean; title?: string }>;
+  setRepeatMode(options: { mode: 'off' | 'one' | 'all' }): Promise<{ repeatMode: string }>;
+  setShuffleModeEnabled(options: { enabled: boolean }): Promise<{ shuffleModeEnabled: boolean }>;
+  release(): Promise<{ released: boolean }>;
+  addListener(
+    eventName: 'positionUpdate',
+    listenerFunc: (event: PositionUpdateEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'playbackStateChanged',
+    listenerFunc: (event: PlaybackStateEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'isPlayingChanged',
+    listenerFunc: (event: IsPlayingEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'playbackError',
+    listenerFunc: (event: PlaybackErrorEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'trackEnded',
+    listenerFunc: (event: { ended: boolean }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'mediaItemTransition',
+    listenerFunc: (event: { reason: number; title?: string; artist?: string; album?: string }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'mediaSessionAction',
+    listenerFunc: (event: MediaSessionActionEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioFormatChanged',
+    listenerFunc: (event: LiveStreamFormat) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioSessionChanged',
+    listenerFunc: (event: { audioSessionId: number }) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+export const NativeExoPlayer = registerPlugin<AuraExoPlayerPluginInterface>('AuraExoPlayer');
+
+let isExoPlayerSupported: boolean | null = null;
+
+export async function checkIsExoPlayerAvailable(): Promise<boolean> {
+  if (isExoPlayerSupported !== null) return isExoPlayerSupported;
+  try {
+    const res = await NativeExoPlayer.isAvailable();
+    isExoPlayerSupported = !!res?.available;
+    return isExoPlayerSupported;
+  } catch {
+    isExoPlayerSupported = false;
+    return false;
+  }
+}
+
+export function setExoPlayerAvailableForTesting(available: boolean | null): void {
+  isExoPlayerSupported = available;
+}
