@@ -44,14 +44,20 @@ export const CompactIntegratedCard: React.FC<CompactIntegratedCardProps> = ({
 
   // Find current synced lyric snippet line
   const lines = lyricsState.lines || [];
+  const currentMode = lyricsState.lyricsMode || 'translated';
   let currentSnippetLine = '';
   let nextSnippetLine = '';
 
   if (lyricsState.hasSync && lines.length > 0) {
     for (let i = 0; i < lines.length; i++) {
       if (currentTime >= lines[i].time) {
-        currentSnippetLine = lines[i].text;
-        nextSnippetLine = lines[i + 1]?.text || '';
+        if (currentMode === 'translated') {
+          currentSnippetLine = lines[i].translation || lines[i].text;
+          nextSnippetLine = lines[i + 1]?.translation || lines[i + 1]?.text || '';
+        } else {
+          currentSnippetLine = lines[i].text;
+          nextSnippetLine = lines[i + 1]?.text || '';
+        }
       } else {
         break;
       }
@@ -190,3 +196,4 @@ export const CompactIntegratedCard: React.FC<CompactIntegratedCardProps> = ({
     </div>
   );
 };
+

@@ -117,3 +117,4 @@ export const PlayerArtwork: React.FC<PlayerArtworkProps> = ({
     </div>
   );
 };
+

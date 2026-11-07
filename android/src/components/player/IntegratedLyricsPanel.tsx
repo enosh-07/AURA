@@ -1,24 +1,39 @@
-import React, { useEffect, useRef } from 'react';
-import { ChevronUp, Languages, AlertCircle, RefreshCw, Music, Sparkles, BadgeCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronUp,
+  Languages,
+  AlertCircle,
+  RefreshCw,
+  Music,
+  Sparkles,
+  BadgeCheck,
+  Zap,
+} from 'lucide-react';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { Track, LyricsMode } from '../../types/audio';
 
 interface IntegratedLyricsPanelProps {
   currentTrack: Track;
   onScrollToPlayer: () => void;
+  isLyricsVisible?: boolean;
 }
 
 export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
   currentTrack,
   onScrollToPlayer,
+  isLyricsVisible = false,
 }) => {
   const currentTime = useAudioStore((state) => state.currentTime);
   const seek = useAudioStore((state) => state.seek);
   const lyricsState = useAudioStore((state) => state.lyricsState);
   const setLyricsMode = useAudioStore((state) => state.setLyricsMode);
+  const retryTranslation = useAudioStore((state) => state.retryTranslation);
 
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // User-driven follow-lyrics state: when user manually scrolls, auto-scroll pauses
+  const [isAutoFollowEnabled, setIsAutoFollowEnabled] = useState(true);
 
   // Guard against stale previous song lyrics
   const isTrackMismatch = !!(currentTrack && lyricsState.trackId && lyricsState.trackId !== currentTrack.id);
@@ -26,6 +41,7 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
   // Automatically fetch lyrics if not loaded for current track
   useEffect(() => {
     if (currentTrack && (!lyricsState.trackId || lyricsState.trackId !== currentTrack.id)) {
+      setIsAutoFollowEnabled(true);
       useAudioStore.getState().fetchLyricsForTrack(currentTrack).catch(() => {});
     }
   }, [currentTrack.id]);
@@ -48,29 +64,59 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
     }
   }
 
-  // Smooth scroll active line into center
+  // Smooth scroll active line into center ONLY inside the lyrics container
+  // CRITICAL FIX: NEVER call activeLineRef.current.scrollIntoView(), as that scrolls
+  // the parent fullscreen container and pulls the entire page away from the music player!
   useEffect(() => {
-    if (activeLineRef.current && containerRef.current && activeIndex >= 0) {
-      activeLineRef.current.scrollIntoView({
+    if (!isLyricsVisible || !isAutoFollowEnabled || activeIndex < 0) return;
+    const container = containerRef.current;
+    const activeEl = activeLineRef.current;
+    if (!container || !activeEl) return;
+
+    const targetTop = activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth',
+    });
+  }, [activeIndex, isLyricsVisible, isAutoFollowEnabled]);
+
+  const handleResumeFollow = () => {
+    setIsAutoFollowEnabled(true);
+    const container = containerRef.current;
+    const activeEl = activeLineRef.current;
+    if (container && activeEl) {
+      const targetTop = activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
         behavior: 'smooth',
-        block: 'center',
       });
     }
-  }, [activeIndex]);
+  };
+
+  const handleLineTap = (time: number) => {
+    setIsAutoFollowEnabled(true);
+    seek(time);
+  };
 
   const handleRetry = () => {
     useAudioStore.getState().fetchLyricsForTrack(currentTrack, { forceRefresh: true });
   };
 
   return (
-    <div className="w-full max-w-md mx-auto flex flex-col gap-4 select-none">
-      {/* 1. Header Bar: "Lyrics" title, Language Switcher & "Back to Player" button */}
+    <div className="w-full max-w-md mx-auto flex flex-col gap-3 select-none">
+      {/* 1. Header Bar: "Lyrics" title, Language Provenance & "Back to Player" button */}
       <div className="flex items-center justify-between pb-2 border-b border-white/10 px-1">
         <div className="flex items-center gap-2">
           <div className="w-2.5 h-2.5 rounded-full bg-aura-cyan shadow-[0_0_10px_rgba(0,229,255,0.8)]" />
           <h2 className="text-base font-bold text-white tracking-wide uppercase font-mono">
             Lyrics
           </h2>
+          {provenance?.cached && (
+            <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-semibold">
+              <Zap className="w-2.5 h-2.5" />
+              <span>Cached</span>
+            </span>
+          )}
         </div>
 
         {/* Return to Player Shortcut */}
@@ -86,40 +132,68 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
 
       {/* 2. Language Mode Switcher Bar */}
       {(hasSync || lyricsState.plainLyrics) && !isEnglishOriginal && (
-        <div className="flex items-center justify-between gap-2 p-1.5 rounded-xl bg-black/40 border border-white/[0.08]">
-          <div className="flex items-center gap-1.5 px-2 text-[11px] text-white/60">
-            <Languages className="w-3.5 h-3.5 text-aura-cyan" />
-            <span className="capitalize">{provenance?.sourceLanguage || 'Original'}</span>
+        <div className="flex flex-col gap-2 p-2 rounded-2xl bg-black/40 border border-white/[0.08]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 px-1 text-[11px] text-white/70">
+              <Languages className="w-3.5 h-3.5 text-aura-cyan" />
+              <span className="font-semibold text-white/90">
+                {provenance?.sourceLanguage || 'Detected Language'}
+              </span>
+              <span className="text-white/40">→</span>
+              <span className="text-aura-cyan font-semibold">English</span>
+            </div>
+
+            <div className="flex items-center gap-1 bg-white/[0.04] p-0.5 rounded-xl border border-white/5">
+              {(
+                [
+                  { id: 'translated', label: 'English' },
+                  { id: 'original', label: 'Original' },
+                  { id: 'dual', label: 'Dual' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  onClick={() => setLyricsMode(mode.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all active:scale-95 ${
+                    currentMode === mode.id
+                      ? 'bg-aura-cyan text-black font-bold shadow-[0_0_12px_rgba(0,229,255,0.4)]'
+                      : 'text-white/60 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1">
-            {(
-              [
-                { id: 'original', label: 'Original' },
-                { id: 'translated', label: 'English' },
-                { id: 'dual', label: 'Dual' },
-              ] as const
-            ).map((mode) => (
+          {/* Translation Status Alerts */}
+          {lyricsState.translationStatus === 'translating' && (
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-aura-cyan/10 border border-aura-cyan/20 text-aura-cyan text-[11px] font-medium animate-pulse">
+              <Sparkles className="w-3 h-3 animate-spin" />
+              <span>Translating non-English lyrics to English...</span>
+            </div>
+          )}
+
+          {lyricsState.translationStatus === 'unavailable' && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px]">
+              <span className="truncate">English translation currently unavailable</span>
               <button
-                key={mode.id}
-                onClick={() => setLyricsMode(mode.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all active:scale-95 ${
-                  currentMode === mode.id
-                    ? 'bg-aura-cyan text-black font-bold shadow-[0_0_12px_rgba(0,229,255,0.4)]'
-                    : 'text-white/60 hover:text-white hover:bg-white/5'
-                }`}
+                onClick={retryTranslation}
+                className="underline hover:text-white font-semibold shrink-0"
               >
-                {mode.label}
+                Retry
               </button>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* 3. Lyrics Body Card */}
       <div
         ref={containerRef}
-        className="w-full min-h-[420px] max-h-[620px] overflow-y-auto rounded-3xl bg-[#0f1017]/90 border border-white/10 p-5 sm:p-6 shadow-2xl backdrop-blur-2xl flex flex-col scroll-smooth scrollbar-none [mask-image:linear-gradient(to_bottom,transparent_0%,black_8%,black_92%,transparent_100%)]"
+        onTouchStart={() => setIsAutoFollowEnabled(false)}
+        onWheel={() => setIsAutoFollowEnabled(false)}
+        className="w-full min-h-[420px] max-h-[600px] overflow-y-auto rounded-3xl bg-[#0f1017]/90 border border-white/10 p-5 sm:p-6 shadow-2xl backdrop-blur-2xl flex flex-col scroll-smooth scrollbar-none [mask-image:linear-gradient(to_bottom,transparent_0%,black_8%,black_92%,transparent_100%)] relative"
       >
         {/* Loading State */}
         {(lyricsState.status === 'loading' || isTrackMismatch) && (
@@ -168,7 +242,7 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
                 <div
                   key={idx}
                   ref={isActive ? activeLineRef : null}
-                  onClick={() => seek(line.time)}
+                  onClick={() => handleLineTap(line.time)}
                   className={`flex flex-col text-left transition-all duration-300 cursor-pointer select-none rounded-xl p-2 ${
                     isActive
                       ? 'scale-[1.02] bg-white/[0.06] shadow-sm'
@@ -254,12 +328,25 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
         )}
       </div>
 
+      {/* Floating Follow-Lyrics Action Badge (shown when user manually scrolls away from active line) */}
+      {!isAutoFollowEnabled && hasSync && activeIndex >= 0 && (
+        <div className="flex justify-center -mt-2">
+          <button
+            onClick={handleResumeFollow}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-aura-cyan text-black text-xs font-bold shadow-[0_4px_16px_rgba(0,240,255,0.4)] active:scale-95 transition-all"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Follow Live Lyrics</span>
+          </button>
+        </div>
+      )}
+
       {/* 4. Provenance & Attribution Footer */}
       {provenance && (
         <div className="px-3 py-1 flex items-center justify-between text-[10px] text-white/40">
           <div className="flex items-center gap-1">
             <BadgeCheck className="w-3 h-3 text-aura-cyan" />
-            <span>{provenance.provider} • Verified Audio Stream</span>
+            <span>{provenance.provider} • Verified Stream</span>
           </div>
           <span>AURA Sound</span>
         </div>

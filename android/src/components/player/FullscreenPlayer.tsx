@@ -88,10 +88,11 @@ export const FullscreenPlayer: React.FC = () => {
   const artworkMode = useSettingsStore((state) => state.appearance.nowPlayingArtworkMode || 'balanced');
   const setNowPlayingArtworkMode = useSettingsStore((state) => state.setNowPlayingArtworkMode);
 
-  // Scroll navigation references for Section A (Music Player) and Section B (Lyrics Panel)
+  // Scroll navigation references and visibility tracking for Section A (Music Player) and Section B (Lyrics Panel)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const playerSectionRef = useRef<HTMLDivElement | null>(null);
   const lyricsSectionRef = useRef<HTMLDivElement | null>(null);
+  const [isLyricsSectionVisible, setIsLyricsSectionVisible] = useState(false);
 
   // Dynamically calculate responsive artwork size (Adapts to Compact, Balanced, or Full mode)
   const [artworkSize, setArtworkSize] = useState<number>(() => {
@@ -188,12 +189,13 @@ export const FullscreenPlayer: React.FC = () => {
     };
   }, [currentTrack?.artwork, currentTrack?.id, currentTrack?.accentColor]);
 
-  // Reset scroll position to top (Section A) when the song changes
+  // Always open Now Playing focused on Section A (Music Player) and reset scroll on track change
   useEffect(() => {
-    if (scrollContainerRef.current) {
+    if (isFullscreenPlayerOpen && scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
+      setIsLyricsSectionVisible(false);
     }
-  }, [currentTrack?.id]);
+  }, [isFullscreenPlayerOpen, currentTrack?.id]);
 
   if (!isFullscreenPlayerOpen || !currentTrack) return null;
 
@@ -203,12 +205,23 @@ export const FullscreenPlayer: React.FC = () => {
     setIsArtworkSheetOpen(false);
   };
 
+  const handleContainerScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const target = e.currentTarget;
+    const threshold = (playerSectionRef.current?.clientHeight || target.clientHeight) * 0.45;
+    const isVisible = target.scrollTop >= threshold;
+    if (isVisible !== isLyricsSectionVisible) {
+      setIsLyricsSectionVisible(isVisible);
+    }
+  };
+
   const scrollToLyrics = () => {
+    setIsLyricsSectionVisible(true);
     lyricsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const scrollToPlayer = () => {
-    playerSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setIsLyricsSectionVisible(false);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleShare = async () => {
@@ -345,6 +358,7 @@ export const FullscreenPlayer: React.FC = () => {
             ========================================================================= */}
         <div
           ref={scrollContainerRef}
+          onScroll={handleContainerScroll}
           className="relative z-20 flex-1 w-full h-full overflow-y-auto overflow-x-hidden scroll-smooth scrollbar-none"
         >
           {/* =======================================================================
@@ -490,6 +504,7 @@ export const FullscreenPlayer: React.FC = () => {
             <IntegratedLyricsPanel
               currentTrack={currentTrack}
               onScrollToPlayer={scrollToPlayer}
+              isLyricsVisible={isLyricsSectionVisible}
             />
           </section>
         </div>

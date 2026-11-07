@@ -106,3 +106,4 @@ The player header ([`PlayerHeader.tsx`](file:///C:/Users/benos/Desktop/AURA/andr
   - Never triggers stream re-resolution.
 - **Local Persistence:** The selected mode is persisted locally in `aura_settings_preferences_v2` and restored automatically across application restarts.
 - **Song Change Stability:** The selected layout mode remains locked when moving between tracks.
+

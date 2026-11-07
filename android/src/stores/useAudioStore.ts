@@ -120,6 +120,7 @@ interface AudioStoreState {
   setFullPlayerTab: (tab: FullPlayerTab) => void;
   fetchLyricsForTrack: (track: Track, options?: { forceRefresh?: boolean }) => Promise<void>;
   setLyricsMode: (mode: LyricsMode) => void;
+  retryTranslation: () => Promise<void>;
   togglePlay: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
@@ -295,6 +296,12 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
       // Trigger universal English translation for loaded lyrics
       if (resolved.status === 'loaded' && (resolved.lines.length > 0 || resolved.plainLyrics)) {
+        set((state) => ({
+          lyricsState: {
+            ...state.lyricsState,
+            translationStatus: 'translating',
+          },
+        }));
         try {
           const translatedState = await lyricsTranslationService.translateLyrics(resolved, track);
           if (get().currentTrack?.id === track.id) {
@@ -302,6 +309,14 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
           }
         } catch (transErr) {
           console.warn('[AudioStore] Translation execution failed:', transErr);
+          if (get().currentTrack?.id === track.id) {
+            set((state) => ({
+              lyricsState: {
+                ...state.lyricsState,
+                translationStatus: 'unavailable',
+              },
+            }));
+          }
         }
       }
     } catch (err: any) {
@@ -317,6 +332,37 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
           error: err?.message || 'Failed to load lyrics',
         },
       });
+    }
+  },
+
+  retryTranslation: async () => {
+    const { currentTrack, lyricsState } = get();
+    if (!currentTrack || (!lyricsState.lines.length && !lyricsState.plainLyrics)) return;
+    set((state) => ({
+      lyricsState: {
+        ...state.lyricsState,
+        translationStatus: 'translating',
+      },
+    }));
+    try {
+      const translatedState = await lyricsTranslationService.translateLyrics(
+        lyricsState,
+        currentTrack,
+        { forceRefresh: true }
+      );
+      if (get().currentTrack?.id === currentTrack.id) {
+        set({ lyricsState: translatedState });
+      }
+    } catch (transErr) {
+      console.warn('[AudioStore] Retry translation failed:', transErr);
+      if (get().currentTrack?.id === currentTrack.id) {
+        set((state) => ({
+          lyricsState: {
+            ...state.lyricsState,
+            translationStatus: 'unavailable',
+          },
+        }));
+      }
     }
   },
 

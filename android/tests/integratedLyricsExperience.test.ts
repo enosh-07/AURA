@@ -245,3 +245,4 @@ describe('AURA Mobile — Integrated Scrollable Lyrics & Now Playing Redesign Su
     });
   });
 });
+

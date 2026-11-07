@@ -7,6 +7,15 @@ export type SupportedLanguage =
   | 'Malayalam'
   | 'Kannada'
   | 'Punjabi'
+  | 'Bengali'
+  | 'Korean'
+  | 'Japanese'
+  | 'Spanish'
+  | 'French'
+  | 'Arabic'
+  | 'German'
+  | 'Italian'
+  | 'Portuguese'
   | 'English'
   | 'unknown';
 
@@ -17,6 +26,15 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
   'Malayalam',
   'Kannada',
   'Punjabi',
+  'Bengali',
+  'Korean',
+  'Japanese',
+  'Spanish',
+  'French',
+  'Arabic',
+  'German',
+  'Italian',
+  'Portuguese',
   'English',
 ];
 
@@ -87,6 +105,64 @@ const ARTIST_LANGUAGE_MAP: Record<string, SupportedLanguage> = {
   'guru randhawa': 'Punjabi',
   'b praak': 'Punjabi',
 
+  // Bengali
+  'arijit singh bengali': 'Bengali',
+  'rabindranath tagore': 'Bengali',
+  'anupam roy': 'Bengali',
+  'shreya ghoshal bengali': 'Bengali',
+
+  // Korean
+  'bts': 'Korean',
+  'blackpink': 'Korean',
+  'newjeans': 'Korean',
+  'twice': 'Korean',
+  'stray kids': 'Korean',
+  'iu': 'Korean',
+  'exo': 'Korean',
+  'seventeen': 'Korean',
+
+  // Japanese
+  'yoasobi': 'Japanese',
+  'kenshi yonezu': 'Japanese',
+  'lisa': 'Japanese',
+  'ado': 'Japanese',
+  'radwimps': 'Japanese',
+  'hikaru utada': 'Japanese',
+  'king gnu': 'Japanese',
+  'aimyon': 'Japanese',
+
+  // Spanish
+  'bad bunny': 'Spanish',
+  'rosalía': 'Spanish',
+  'rosalia': 'Spanish',
+  'j balvin': 'Spanish',
+  'daddy yankee': 'Spanish',
+  'shakira': 'Spanish',
+  'luis fonsi': 'Spanish',
+  'peso pluma': 'Spanish',
+  'rauw alejandro': 'Spanish',
+  'karol g': 'Spanish',
+
+  // French
+  'stromae': 'French',
+  'indila': 'French',
+  'aya nakamura': 'French',
+  'gims': 'French',
+  'maître gims': 'French',
+  'édith piaf': 'French',
+  'edith piaf': 'French',
+  'angèle': 'French',
+  'angele': 'French',
+
+  // Arabic
+  'amr diab': 'Arabic',
+  'nancy ajram': 'Arabic',
+  'fairuz': 'Arabic',
+  'elissa': 'Arabic',
+  'sherine': 'Arabic',
+  'tamer hosny': 'Arabic',
+  'saad lamjarred': 'Arabic',
+
   // English
   'the weeknd': 'English',
   'taylor swift': 'English',
@@ -127,6 +203,15 @@ export function resolveTrackLanguage(track: Partial<Track> | null | undefined): 
     if (genre.includes('malayalam') || genre.includes('mollywood')) return 'Malayalam';
     if (genre.includes('kannada') || genre.includes('sandalwood')) return 'Kannada';
     if (genre.includes('punjabi')) return 'Punjabi';
+    if (genre.includes('bengali')) return 'Bengali';
+    if (genre.includes('k-pop') || genre.includes('kpop') || genre.includes('korean')) return 'Korean';
+    if (genre.includes('j-pop') || genre.includes('jpop') || genre.includes('japanese') || genre.includes('anime')) return 'Japanese';
+    if (genre.includes('latin') || genre.includes('reggaeton') || genre.includes('spanish')) return 'Spanish';
+    if (genre.includes('french') || genre.includes('chanson')) return 'French';
+    if (genre.includes('arabic') || genre.includes('khaleeji')) return 'Arabic';
+    if (genre.includes('german') || genre.includes('deutsch')) return 'German';
+    if (genre.includes('italian')) return 'Italian';
+    if (genre.includes('portuguese') || genre.includes('samba') || genre.includes('bossa')) return 'Portuguese';
     if (genre.includes('english') || genre.includes('western pop')) return 'English';
   }
 
@@ -140,6 +225,12 @@ export function resolveTrackLanguage(track: Partial<Track> | null | undefined): 
   if (combined.includes('malayalam')) return 'Malayalam';
   if (combined.includes('kannada')) return 'Kannada';
   if (combined.includes('punjabi')) return 'Punjabi';
+  if (combined.includes('bengali')) return 'Bengali';
+  if (combined.includes('korean') || combined.includes('k-pop')) return 'Korean';
+  if (combined.includes('japanese') || combined.includes('j-pop')) return 'Japanese';
+  if (combined.includes('spanish') || combined.includes('español')) return 'Spanish';
+  if (combined.includes('french') || combined.includes('français')) return 'French';
+  if (combined.includes('arabic')) return 'Arabic';
 
   // 4. Primary artist / composer lookup
   const artist = (track.artist || '').toLowerCase().trim();

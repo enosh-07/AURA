@@ -91,3 +91,4 @@ export const PlayerTrackInfo: React.FC<PlayerTrackInfoProps> = ({
     </div>
   );
 };
+

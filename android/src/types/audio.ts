@@ -16,6 +16,7 @@ export interface LyricsTranslationProvenance {
   translatedAt: string; // ISO string
   isMachineGenerated: boolean;
   isSynchronized: boolean;
+  cached?: boolean;
   modelIdentifier?: string;
 }
 
