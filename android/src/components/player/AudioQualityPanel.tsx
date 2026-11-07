@@ -124,6 +124,7 @@ export const AudioQualityPanel: React.FC = () => {
   const dataUsage = useAudioStore((state) => state.dataUsageReport) || audioEngine.getDataUsageReport();
   const deviceCaps = useAudioStore((state) => state.deviceAudioCapabilities);
   const liveFormat = useAudioStore((state) => state.liveStreamFormat);
+  const activeAudioRoute = useAudioStore((state) => state.activeAudioRoute);
   const fetchAudioTrackAndDeviceFormat = useAudioStore((state) => state.fetchAudioTrackAndDeviceFormat);
 
   const nativeEqualizerCaps = useAudioStore((state) => state.nativeEqualizerCapabilities);
@@ -301,7 +302,7 @@ export const AudioQualityPanel: React.FC = () => {
             <span className={nativeEqualizerCaps?.isEnabled ? 'text-emerald-400 font-semibold' : 'text-slate-400'}>
               {nativeEqualizerCaps
                 ? (nativeEqualizerCaps.isEnabled
-                    ? `Hardware Active (${nativeEqualizerCaps.currentPreset || 'Custom'}, #${nativeEqualizerCaps.audioSessionId})`
+                    ? `Hardware Active (${nativeEqualizerCaps.currentPreset || 'Custom'}, #${nativeEqualizerCaps.audioSessionId}${nativeEqualizerCaps.clippingPreventionActive ? ' • Headroom Active' : ''})`
                     : 'Bypassed (Flat Bitstream)')
                 : 'DSP Active'}
             </span>
@@ -428,22 +429,58 @@ export const AudioQualityPanel: React.FC = () => {
                 </div>
               </div>
 
-              {/* Output Hardware Sink & DSP Status */}
+              {/* Output Hardware Sink & Bluetooth Intelligence */}
               <div className="pt-2 border-t border-white/[0.06] flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-400 font-mono">Audio Sink:</span>
-                  <span className="text-slate-200 font-mono font-semibold">Media3 AudioTrack (48kHz PCM)</span>
+                  <span className="text-slate-200 font-mono font-semibold">Media3 AudioTrack (48.0 kHz PCM)</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400 font-mono">Output Device:</span>
+                  <span className="text-slate-200 font-mono font-semibold truncate max-w-[200px]" title={activeAudioRoute?.deviceName}>
+                    {activeAudioRoute?.deviceName || (deviceCaps?.deviceModel ? `${deviceCaps.deviceModel} Audio Output` : 'Internal Speaker / Wired Headset')}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-400 font-mono">Output Routing:</span>
                   <span className="text-slate-200 font-mono font-semibold">
-                    {deviceCaps?.deviceModel ? `${deviceCaps.deviceModel} Audio Output` : 'Internal Speaker / Wired Headset'}
+                    {activeAudioRoute?.routeType === 'BLUETOOTH_A2DP'
+                      ? 'Bluetooth A2DP (Wireless)'
+                      : activeAudioRoute?.routeType === 'BLUETOOTH_LE'
+                      ? 'Bluetooth LE Audio'
+                      : activeAudioRoute?.routeType === 'WIRED_HEADPHONES'
+                      ? 'Wired 3.5mm Headset'
+                      : activeAudioRoute?.routeType === 'USB_DAC'
+                      ? 'USB Direct Audio'
+                      : 'Built-in Phone Speaker'}
                   </span>
                 </div>
+                {activeAudioRoute?.isBluetooth && (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400 font-mono">Bluetooth Codec:</span>
+                    <span className="font-mono font-semibold flex items-center gap-1.5">
+                      <span className={activeAudioRoute.bluetoothCodecStatus === 'VERIFIED' ? 'text-emerald-400' : 'text-slate-400'}>
+                        {activeAudioRoute.bluetoothCodec}
+                        {activeAudioRoute.bluetoothSampleRate ? ` (${Math.round(activeAudioRoute.bluetoothSampleRate / 1000)}kHz)` : ''}
+                      </span>
+                      <span className={`text-[9px] px-1 py-0.2 rounded border ${
+                        activeAudioRoute.bluetoothCodecStatus === 'VERIFIED'
+                          ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
+                          : 'border-slate-500/30 text-slate-400 bg-white/[0.04]'
+                      }`}>
+                        [{activeAudioRoute.bluetoothCodecStatus}]
+                      </span>
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-400 font-mono">DSP Engine:</span>
                   <span className={`font-mono font-semibold ${nativeEqualizerCaps?.isEnabled ? 'text-[#00e5ff]' : 'text-slate-400'}`}>
-                    {nativeEqualizerCaps?.isEnabled ? 'Equalizer & Limiter Active' : 'Clean Bitstream (Bypassed)'}
+                    {nativeEqualizerCaps?.isEnabled
+                      ? (nativeEqualizerCaps.clippingPreventionActive
+                          ? `Equalizer Active (Headroom Protection: -${nativeEqualizerCaps.headroomCompensationDb?.toFixed(1) || '0.0'} dB)`
+                          : 'Equalizer Active')
+                      : 'Clean Bitstream (Bypassed)'}
                   </span>
                 </div>
               </div>

@@ -181,6 +181,7 @@ public class AuraAudioEffectsManager {
         }
 
         applyTargetBandGainsToNative();
+        updateHardwarePreamp();
     }
 
     /**
@@ -190,6 +191,7 @@ public class AuraAudioEffectsManager {
         if (index >= 0 && index < targetBandGainsDb.length) {
             targetBandGainsDb[index] = Math.max(-12.0f, Math.min(12.0f, gainDb));
             applyTargetBandGainsToNative();
+            updateHardwarePreamp();
         }
     }
 
@@ -336,6 +338,33 @@ public class AuraAudioEffectsManager {
     }
 
     /**
+     * Calculates headroom compensation required when positive EQ/BassBoost gains are active
+     * to prevent digital inter-sample clipping on downstream Bluetooth encoders.
+     */
+    private float computeHeadroomCompensationDb() {
+        float maxPositiveGain = 0.0f;
+        for (float g : targetBandGainsDb) {
+            if (g > maxPositiveGain) maxPositiveGain = g;
+        }
+        if (bassBoostStrength > 0.01f) {
+            maxPositiveGain = Math.max(maxPositiveGain, bassBoostStrength * 6.0f);
+        }
+        return maxPositiveGain > 0.5f ? (maxPositiveGain * 0.65f) : 0.0f;
+    }
+
+    private void updateHardwarePreamp() {
+        if (loudnessEnhancer == null) return;
+        try {
+            float headroomOffset = computeHeadroomCompensationDb();
+            float effectiveGain = Math.max(-12.0f, Math.min(12.0f, preampGainDb - headroomOffset));
+            loudnessEnhancer.setEnabled(isEnabled && Math.abs(effectiveGain) > 0.1f);
+            loudnessEnhancer.setTargetGain((int) Math.round(effectiveGain * 100)); // in mB
+        } catch (Exception e) {
+            Log.w(TAG, "Error updating hardware preamp: " + e.getMessage());
+        }
+    }
+
+    /**
      * Sets BassBoost strength (0.0 to 1.0).
      */
     public synchronized void setBassBoost(float strength) {
@@ -350,6 +379,7 @@ public class AuraAudioEffectsManager {
                 Log.w(TAG, "Error setting bass boost strength: " + e.getMessage());
             }
         }
+        updateHardwarePreamp();
     }
 
     /**
@@ -374,14 +404,7 @@ public class AuraAudioEffectsManager {
      */
     public synchronized void setPreamp(float gainDb) {
         this.preampGainDb = Math.max(-12.0f, Math.min(12.0f, gainDb));
-        if (loudnessEnhancer != null) {
-            try {
-                loudnessEnhancer.setEnabled(isEnabled && Math.abs(preampGainDb) > 0.1f);
-                loudnessEnhancer.setTargetGain((int) Math.round(preampGainDb * 100)); // in mB
-            } catch (Exception e) {
-                Log.w(TAG, "Error setting preamp gain: " + e.getMessage());
-            }
-        }
+        updateHardwarePreamp();
     }
 
     /**
@@ -399,6 +422,11 @@ public class AuraAudioEffectsManager {
         ret.put("bassBoostStrength", bassBoostStrength);
         ret.put("virtualizerStrength", virtualizerStrength);
         ret.put("preampGainDb", preampGainDb);
+
+        float headroom = computeHeadroomCompensationDb();
+        ret.put("headroomCompensationDb", headroom);
+        ret.put("effectivePreampDb", Math.max(-12.0f, Math.min(12.0f, preampGainDb - headroom)));
+        ret.put("clippingPreventionActive", headroom > 0.1f);
 
         if (lastError != null) {
             ret.put("initError", lastError);

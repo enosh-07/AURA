@@ -1,4 +1,4 @@
-import { NativeExoPlayer, checkIsExoPlayerAvailable, type LiveStreamFormat } from '../platform/nativeExoPlayer';
+import { NativeExoPlayer, checkIsExoPlayerAvailable, type LiveStreamFormat, type AudioRouteInfo } from '../platform/nativeExoPlayer';
 import { isAndroid } from '../platform/platform';
 import { Track, AudioLabSettings, QualityPreference, QualityTier, DataUsageReport } from '../types/audio';
 import { apiClient, API_HOST } from '../services/apiClient';
@@ -42,6 +42,8 @@ export class AudioEngine {
   public onEndedCallback?: () => void;
   public onMediaItemTransitionCallback?: (event: { reason: number; mediaId?: string; title?: string; artist?: string; album?: string }) => void;
   public onMediaSessionActionCallback?: (action: string, seekTime?: number) => void;
+  public activeAudioRoute: AudioRouteInfo | null = null;
+  public onAudioRouteChangedCallback?: (route: AudioRouteInfo) => void;
 
   // Real-time Buffering & Network Telemetry
   private waitingCount = 0;
@@ -476,6 +478,16 @@ export class AudioEngine {
       if (this.lastAppliedAudioLabSettings) {
         this.syncSettingsToNativePlayer(this.lastAppliedAudioLabSettings);
       }
+    });
+
+    NativeExoPlayer.addListener('audioRouteChanged', (route) => {
+      this.activeAudioRoute = route;
+      this.onAudioRouteChangedCallback?.(route);
+      try {
+        if (typeof window !== 'undefined' && (window as any).__auraOnRouteChanged) {
+          (window as any).__auraOnRouteChanged(route);
+        }
+      } catch (_) {}
     });
   }
 

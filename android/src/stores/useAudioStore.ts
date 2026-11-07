@@ -4,6 +4,7 @@ import {
   type DeviceAudioCapabilities,
   type LiveStreamFormat,
   type NativeEqualizerCapabilities,
+  type AudioRouteInfo,
 } from '../platform/nativeExoPlayer';
 import { create } from 'zustand';
 import {
@@ -88,9 +89,11 @@ interface AudioStoreState {
   deviceAudioCapabilities: DeviceAudioCapabilities | null;
   liveStreamFormat: LiveStreamFormat | null;
   nativeEqualizerCapabilities: NativeEqualizerCapabilities | null;
+  activeAudioRoute: AudioRouteInfo | null;
   setDeviceAudioCapabilities: (caps: DeviceAudioCapabilities | null) => void;
   setLiveStreamFormat: (format: LiveStreamFormat | null) => void;
   setNativeEqualizerCapabilities: (caps: NativeEqualizerCapabilities | null) => void;
+  setActiveAudioRoute: (route: AudioRouteInfo | null) => void;
   fetchAudioTrackAndDeviceFormat: () => Promise<void>;
   dataUsageReport: DataUsageReport | null;
   setDataUsageReport: (report: DataUsageReport | null) => void;
@@ -215,9 +218,11 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   deviceAudioCapabilities: null,
   liveStreamFormat: null,
   nativeEqualizerCapabilities: null,
+  activeAudioRoute: null,
   setDeviceAudioCapabilities: (caps) => set({ deviceAudioCapabilities: caps }),
   setLiveStreamFormat: (format) => set({ liveStreamFormat: format }),
   setNativeEqualizerCapabilities: (caps) => set({ nativeEqualizerCapabilities: caps }),
+  setActiveAudioRoute: (route) => set({ activeAudioRoute: route }),
   fetchAudioTrackAndDeviceFormat: async () => {
     try {
       const isExo = await checkIsExoPlayerAvailable();
@@ -228,6 +233,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
             liveStreamFormat: res.streamFormat,
             deviceAudioCapabilities: res.deviceCapabilities,
             nativeEqualizerCapabilities: res.equalizer || null,
+            activeAudioRoute: res.audioRoute || null,
           });
         }
       }
@@ -1189,6 +1195,10 @@ audioEngine.onMediaItemTransitionCallback = (event) => {
 
 audioEngine.onMediaSessionActionCallback = (action, seekTime) => {
   playbackCoordinator.handleMediaSessionAction(action, seekTime);
+};
+
+audioEngine.onAudioRouteChangedCallback = (route) => {
+  useAudioStore.getState().setActiveAudioRoute(route);
 };
 
 // Fallback: Bind HTML5 audio element events to state for desktop/web

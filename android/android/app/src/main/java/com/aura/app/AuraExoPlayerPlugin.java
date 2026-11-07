@@ -1,7 +1,14 @@
 package com.aura.app;
 
+import android.bluetooth.BluetoothA2dp;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -21,6 +28,9 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.lang.reflect.Method;
+import java.util.List;
+
 /**
  * AuraExoPlayerPlugin
  *
@@ -38,13 +48,65 @@ public class AuraExoPlayerPlugin extends Plugin {
     private Runnable progressRunnable;
     private boolean isProgressTracking = false;
 
+    private AudioDeviceCallback audioDeviceCallback;
+    private BluetoothA2dp bluetoothA2dpProfile;
+    private BluetoothProfile.ServiceListener a2dpServiceListener;
+
     @Override
     public void load() {
         super.load();
         activeInstance = this;
         mainHandler = new Handler(Looper.getMainLooper());
         ensureServiceStarted();
-        Log.i(TAG, "AuraExoPlayerPlugin loaded");
+        initAudioRoutingAndBluetooth();
+        Log.i(TAG, "AuraExoPlayerPlugin loaded with Bluetooth & Audio Route Intelligence");
+    }
+
+    private void initAudioRoutingAndBluetooth() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            audioDeviceCallback = new AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                    emitAudioRouteChanged();
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                    emitAudioRouteChanged();
+                }
+            };
+            am.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+        }
+
+        try {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter != null) {
+                a2dpServiceListener = new BluetoothProfile.ServiceListener() {
+                    @Override
+                    public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                        if (profile == BluetoothProfile.A2DP) {
+                            bluetoothA2dpProfile = (BluetoothA2dp) proxy;
+                            emitAudioRouteChanged();
+                        }
+                    }
+
+                    @Override
+                    public void onServiceDisconnected(int profile) {
+                        if (profile == BluetoothProfile.A2DP) {
+                            bluetoothA2dpProfile = null;
+                            emitAudioRouteChanged();
+                        }
+                    }
+                };
+                adapter.getProfileProxy(ctx, a2dpServiceListener, BluetoothProfile.A2DP);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "BluetoothA2dp proxy setup notice: " + e.getMessage());
+        }
     }
 
     private void ensureServiceStarted() {
@@ -697,7 +759,195 @@ public class AuraExoPlayerPlugin extends Plugin {
                 ret.put("equalizer", fx.getCapabilities());
             }
 
+            // 4. Live Audio Output Route & Bluetooth Codec Telemetry
+            ret.put("audioRoute", getAudioRouteInfo());
+
             call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void getAudioRoute(PluginCall call) {
+        mainHandler.post(() -> {
+            call.resolve(getAudioRouteInfo());
+        });
+    }
+
+    public JSObject getAudioRouteInfo() {
+        JSObject route = new JSObject();
+        Context ctx = getContext();
+        if (ctx == null) {
+            route.put("routeType", "UNKNOWN");
+            route.put("deviceName", "Unknown Audio Output");
+            route.put("isBluetooth", false);
+            route.put("bluetoothCodec", "NOT_APPLICABLE");
+            route.put("bluetoothCodecStatus", "NOT_APPLICABLE");
+            return route;
+        }
+
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) {
+            route.put("routeType", "UNKNOWN");
+            route.put("deviceName", "Unknown Audio Output");
+            route.put("isBluetooth", false);
+            route.put("bluetoothCodec", "NOT_APPLICABLE");
+            route.put("bluetoothCodecStatus", "NOT_APPLICABLE");
+            return route;
+        }
+
+        boolean foundBluetooth = false;
+        boolean foundWired = false;
+        boolean foundUsb = false;
+        String bluetoothDeviceName = null;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            AudioDeviceInfo[] devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            for (AudioDeviceInfo dev : devices) {
+                int type = dev.getType();
+                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    type == 26 /* TYPE_BLE_HEADSET */ ||
+                    type == 27 /* TYPE_BLE_SPEAKER */ ||
+                    type == 30 /* TYPE_BLE_BROADCAST */) {
+                    foundBluetooth = true;
+                    CharSequence pName = dev.getProductName();
+                    if (pName != null && pName.length() > 0) {
+                        bluetoothDeviceName = pName.toString();
+                    }
+                    break;
+                } else if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                           type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+                    foundWired = true;
+                } else if (type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                           type == AudioDeviceInfo.TYPE_USB_DEVICE) {
+                    foundUsb = true;
+                }
+            }
+        }
+
+        if (foundBluetooth) {
+            route.put("routeType", "BLUETOOTH_A2DP");
+            route.put("deviceName", bluetoothDeviceName != null ? bluetoothDeviceName : "Bluetooth Wireless Earbuds");
+            route.put("isBluetooth", true);
+            extractBluetoothCodecInfo(route);
+        } else if (foundUsb) {
+            route.put("routeType", "USB_DAC");
+            route.put("deviceName", "USB Direct Audio DAC");
+            route.put("isBluetooth", false);
+            route.put("bluetoothCodec", "NOT_APPLICABLE");
+            route.put("bluetoothCodecStatus", "NOT_APPLICABLE");
+        } else if (foundWired) {
+            route.put("routeType", "WIRED_HEADPHONES");
+            route.put("deviceName", "Wired 3.5mm Headset / Headphones");
+            route.put("isBluetooth", false);
+            route.put("bluetoothCodec", "NOT_APPLICABLE");
+            route.put("bluetoothCodecStatus", "NOT_APPLICABLE");
+        } else {
+            route.put("routeType", "BUILTIN_SPEAKER");
+            route.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL + " Internal Speaker");
+            route.put("isBluetooth", false);
+            route.put("bluetoothCodec", "NOT_APPLICABLE");
+            route.put("bluetoothCodecStatus", "NOT_APPLICABLE");
+        }
+
+        return route;
+    }
+
+    private void extractBluetoothCodecInfo(JSObject route) {
+        if (bluetoothA2dpProfile == null) {
+            route.put("bluetoothCodec", "UNAVAILABLE");
+            route.put("bluetoothCodecStatus", "UNAVAILABLE");
+            return;
+        }
+
+        try {
+            BluetoothDevice activeDev = null;
+            try {
+                Method getActiveDevMethod = bluetoothA2dpProfile.getClass().getMethod("getActiveDevice");
+                activeDev = (BluetoothDevice) getActiveDevMethod.invoke(bluetoothA2dpProfile);
+            } catch (Exception ignored) {
+                try {
+                    List<BluetoothDevice> connected = bluetoothA2dpProfile.getConnectedDevices();
+                    if (connected != null && !connected.isEmpty()) {
+                        activeDev = connected.get(0);
+                    }
+                } catch (Exception ignored2) {}
+            }
+
+            if (activeDev == null) {
+                route.put("bluetoothCodec", "UNAVAILABLE");
+                route.put("bluetoothCodecStatus", "UNAVAILABLE");
+                return;
+            }
+
+            Method getCodecStatusMethod = bluetoothA2dpProfile.getClass().getMethod("getCodecStatus", BluetoothDevice.class);
+            Object codecStatus = getCodecStatusMethod.invoke(bluetoothA2dpProfile, activeDev);
+            if (codecStatus == null) {
+                route.put("bluetoothCodec", "UNAVAILABLE");
+                route.put("bluetoothCodecStatus", "UNAVAILABLE");
+                return;
+            }
+
+            Method getCodecConfigMethod = codecStatus.getClass().getMethod("getCodecConfig");
+            Object codecConfig = getCodecConfigMethod.invoke(codecStatus);
+            if (codecConfig == null) {
+                route.put("bluetoothCodec", "UNAVAILABLE");
+                route.put("bluetoothCodecStatus", "UNAVAILABLE");
+                return;
+            }
+
+            Method getCodecTypeMethod = codecConfig.getClass().getMethod("getCodecType");
+            int codecType = (Integer) getCodecTypeMethod.invoke(codecConfig);
+
+            String codecName;
+            switch (codecType) {
+                case 0: codecName = "SBC"; break;
+                case 1: codecName = "AAC"; break;
+                case 2: codecName = "aptX"; break;
+                case 3: codecName = "aptX HD"; break;
+                case 4: codecName = "LDAC"; break;
+                case 5:
+                case 6: codecName = "LC3"; break;
+                default: codecName = "Bluetooth (" + codecType + ")"; break;
+            }
+
+            int sampleRateHz = 44100;
+            try {
+                Method getSampleRateMethod = codecConfig.getClass().getMethod("getSampleRate");
+                int srMask = (Integer) getSampleRateMethod.invoke(codecConfig);
+                if ((srMask & (1 << 0)) != 0) sampleRateHz = 44100;
+                else if ((srMask & (1 << 1)) != 0) sampleRateHz = 48000;
+                else if ((srMask & (1 << 2)) != 0) sampleRateHz = 88200;
+                else if ((srMask & (1 << 3)) != 0) sampleRateHz = 96000;
+                else if ((srMask & (1 << 4)) != 0) sampleRateHz = 176400;
+                else if ((srMask & (1 << 5)) != 0) sampleRateHz = 192000;
+            } catch (Exception ignored) {}
+
+            int bitsPerSample = 16;
+            try {
+                Method getBitsMethod = codecConfig.getClass().getMethod("getBitsPerSample");
+                int bitsMask = (Integer) getBitsMethod.invoke(codecConfig);
+                if ((bitsMask & (1 << 1)) != 0) bitsPerSample = 24;
+                else if ((bitsMask & (1 << 2)) != 0) bitsPerSample = 32;
+                else bitsPerSample = 16;
+            } catch (Exception ignored) {}
+
+            route.put("bluetoothCodec", codecName);
+            route.put("bluetoothCodecStatus", "VERIFIED");
+            route.put("bluetoothSampleRate", sampleRateHz);
+            route.put("bluetoothBitsPerSample", bitsPerSample);
+
+        } catch (Exception e) {
+            Log.d(TAG, "Bluetooth codec query fallback: " + e.getMessage());
+            route.put("bluetoothCodec", "UNAVAILABLE");
+            route.put("bluetoothCodecStatus", "UNAVAILABLE");
+        }
+    }
+
+    private void emitAudioRouteChanged() {
+        if (activeInstance == null) return;
+        mainHandler.post(() -> {
+            JSObject routeInfo = getAudioRouteInfo();
+            activeInstance.notifyListeners("audioRouteChanged", routeInfo);
         });
     }
 
@@ -852,6 +1102,23 @@ public class AuraExoPlayerPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         stopProgressTracking();
+        Context ctx = getContext();
+        if (ctx != null) {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && audioDeviceCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    am.unregisterAudioDeviceCallback(audioDeviceCallback);
+                } catch (Exception ignored) {}
+            }
+            if (bluetoothA2dpProfile != null) {
+                try {
+                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                    if (adapter != null) {
+                        adapter.closeProfileProxy(BluetoothProfile.A2DP, bluetoothA2dpProfile);
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
         activeInstance = null;
         super.handleOnDestroy();
     }

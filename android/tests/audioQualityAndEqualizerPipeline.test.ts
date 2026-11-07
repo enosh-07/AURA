@@ -90,6 +90,18 @@ vi.mock('@capacitor/core', async () => {
           preampGainDb: 0.0,
           bandGainsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
           nativeBandCount: 5,
+          headroomCompensationDb: 0.0,
+          effectivePreampDb: 0.0,
+          clippingPreventionActive: false,
+        },
+        audioRoute: {
+          routeType: 'BLUETOOTH_A2DP',
+          deviceName: 'Sony WF-1000XM4',
+          isBluetooth: true,
+          bluetoothCodec: 'LDAC',
+          bluetoothCodecStatus: 'VERIFIED',
+          bluetoothSampleRate: 96000,
+          bluetoothBitsPerSample: 24,
         },
       })),
       getEqualizerCapabilities: vi.fn(async () => ({
@@ -400,6 +412,35 @@ describe('AURA Mobile — Audio Quality and Equalizer Pipeline', () => {
           url: expect.stringContaining('tracks/online/saavn_missing_url_99/stream'),
         })
       );
+    });
+  });
+
+  describe('4. Bluetooth-First Audio Pipeline & Real-Time Route Intelligence', () => {
+    it('correctly queries and exposes active Bluetooth audio route, connected device, and negotiated codec', async () => {
+      const res = await NativeExoPlayer.getAudioTrackAndDeviceFormat();
+      expect(res.audioRoute).toBeDefined();
+      expect(res.audioRoute?.isBluetooth).toBe(true);
+      expect(res.audioRoute?.routeType).toBe('BLUETOOTH_A2DP');
+      expect(res.audioRoute?.deviceName).toBe('Sony WF-1000XM4');
+      expect(res.audioRoute?.bluetoothCodec).toBe('LDAC');
+      expect(res.audioRoute?.bluetoothCodecStatus).toBe('VERIFIED');
+      expect(res.audioRoute?.bluetoothSampleRate).toBe(96000);
+      expect(res.audioRoute?.bluetoothBitsPerSample).toBe(24);
+    });
+
+    it('updates audio route state in useAudioStore via fetchAudioTrackAndDeviceFormat', async () => {
+      await useAudioStore.getState().fetchAudioTrackAndDeviceFormat();
+      const currentRoute = useAudioStore.getState().activeAudioRoute;
+      expect(currentRoute).toBeDefined();
+      expect(currentRoute?.deviceName).toBe('Sony WF-1000XM4');
+      expect(currentRoute?.bluetoothCodec).toBe('LDAC');
+    });
+
+    it('reports headroom compensation in native equalizer capabilities when queried', async () => {
+      const res = await NativeExoPlayer.getAudioTrackAndDeviceFormat();
+      expect(res.equalizer).toBeDefined();
+      expect(res.equalizer?.headroomCompensationDb).toBeDefined();
+      expect(res.equalizer?.clippingPreventionActive).toBe(false);
     });
   });
 });

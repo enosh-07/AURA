@@ -77,12 +77,26 @@ export interface NativeEqualizerCapabilities {
   nativeCenterFreqsHz?: number[];
   nativeBandLevelsDb?: number[];
   nativePresets?: string[];
+  headroomCompensationDb?: number;
+  effectivePreampDb?: number;
+  clippingPreventionActive?: boolean;
+}
+
+export interface AudioRouteInfo {
+  routeType: 'BLUETOOTH_A2DP' | 'BLUETOOTH_LE' | 'WIRED_HEADPHONES' | 'USB_DAC' | 'BUILTIN_SPEAKER' | 'UNKNOWN';
+  deviceName: string;
+  isBluetooth: boolean;
+  bluetoothCodec: 'SBC' | 'AAC' | 'aptX' | 'aptX HD' | 'LDAC' | 'LC3' | 'UNAVAILABLE' | 'NOT_APPLICABLE' | string;
+  bluetoothCodecStatus: 'VERIFIED' | 'UNAVAILABLE' | 'NOT_APPLICABLE';
+  bluetoothSampleRate?: number;
+  bluetoothBitsPerSample?: number;
 }
 
 export interface AudioTrackAndDeviceFormat {
   streamFormat: LiveStreamFormat;
   deviceCapabilities: DeviceAudioCapabilities;
   equalizer?: NativeEqualizerCapabilities;
+  audioRoute?: AudioRouteInfo;
 }
 
 export interface MediaSessionActionEvent {
@@ -109,6 +123,7 @@ export interface AuraExoPlayerPluginInterface {
   setPlaybackSpeed(options: { speed: number }): Promise<{ speed: number }>;
   getPlaybackStatus(): Promise<PlaybackStatus>;
   getAudioTrackAndDeviceFormat(): Promise<AudioTrackAndDeviceFormat>;
+  getAudioRoute(): Promise<AudioRouteInfo>;
   getEqualizerCapabilities(): Promise<NativeEqualizerCapabilities>;
   setEqualizerEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   setEqualizerBands(options: { bands: number[] }): Promise<{ applied: boolean }>;
@@ -163,6 +178,10 @@ export interface AuraExoPlayerPluginInterface {
   addListener(
     eventName: 'audioSessionChanged',
     listenerFunc: (event: { audioSessionId: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioRouteChanged',
+    listenerFunc: (event: AudioRouteInfo) => void
   ): Promise<PluginListenerHandle>;
 }
 
