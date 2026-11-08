@@ -128,7 +128,7 @@ export const SearchView: React.FC = () => {
   const topAlbum = onlineAlbums[0];
 
   return (
-    <div className="flex flex-col gap-5 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-5 animate-in fade-in duration-300">
       {/* Search Header */}
       <div className="flex flex-col gap-3 pt-1">
         <h1 className="text-2xl font-bold text-white tracking-tight">Search</h1>
@@ -159,7 +159,7 @@ export const SearchView: React.FC = () => {
         </div>
 
         {/* Language Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-3.5 px-3.5 scrollbar-none">
+        <div className="w-full max-w-full min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
           <Languages className="w-3.5 h-3.5 text-slate-400 mr-1 shrink-0" />
           {LANGUAGES.map((lang) => {
             const isSelected = selectedLanguage === lang;

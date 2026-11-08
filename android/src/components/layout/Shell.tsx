@@ -127,7 +127,7 @@ export const Shell: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-screen bg-[var(--aura-bg,#07070a)] text-slate-100 overflow-hidden relative font-sans transition-colors duration-700">
+    <div className="flex h-full min-h-0 h-[100dvh] w-full max-w-full bg-[var(--aura-bg,#07070a)] text-slate-100 overflow-hidden relative font-sans transition-colors duration-700">
       {/* Subtle Restrained Ambient Mesh */}
       <div className="absolute inset-0 bg-aura-mesh pointer-events-none opacity-60" />
 
@@ -135,15 +135,16 @@ export const Shell: React.FC = () => {
       <Sidebar />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+      <div className="flex-1 min-h-0 w-full min-w-0 max-w-full flex flex-col h-full overflow-hidden relative">
         <Header />
 
         <main
-          className={`flex-1 overflow-y-auto px-3.5 sm:px-8 pt-3 sm:pt-6 ${
+          className={`flex-1 min-h-0 w-full min-w-0 max-w-full overflow-y-auto overflow-x-hidden px-3.5 sm:px-8 pt-3 sm:pt-6 ${
             currentTrack
               ? 'pb-[calc(var(--mobile-nav-height,3.5rem)+var(--mini-player-height,4rem)+var(--safe-area-bottom,0px)+1rem)] md:pb-28'
               : 'pb-[calc(var(--mobile-nav-height,3.5rem)+var(--safe-area-bottom,0px)+1rem)] md:pb-12'
-          } max-w-7xl w-full mx-auto scroll-smooth`}
+          } max-w-7xl mx-auto scroll-smooth`}
+          style={{ overscrollBehaviorY: 'contain' }}
         >
           <ErrorBoundary fallbackTitle="View Failed to Render">
             {renderView()}

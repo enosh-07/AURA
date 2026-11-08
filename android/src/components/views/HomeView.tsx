@@ -394,12 +394,12 @@ export const HomeView: React.FC = () => {
   // Skeleton placeholders during initial load
   if (isLoading && sections.length === 0) {
     return (
-      <div className="flex flex-col gap-6 pt-2">
+      <div className="w-full max-w-full min-w-0 flex flex-col gap-6 pt-2">
         {/* Premium gradient greeting skeleton */}
         <div className="h-16 w-full rounded-2xl bg-gradient-to-r from-white/[0.04] to-transparent border border-white/[0.04] animate-pulse" />
-        <div className="flex flex-col gap-3">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-3">
           <div className="h-5 w-40 bg-white/[0.05] rounded-lg animate-pulse" />
-          <div className="flex gap-3 overflow-hidden">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-hidden">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="w-32 shrink-0 flex flex-col gap-2">
                 <div className="w-full aspect-square rounded-2xl bg-white/[0.05] animate-pulse" />
@@ -410,9 +410,9 @@ export const HomeView: React.FC = () => {
           </div>
         </div>
         <div className="h-44 rounded-3xl bg-white/[0.03] border border-white/[0.05] animate-pulse" />
-        <div className="flex flex-col gap-3">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-3">
           <div className="h-5 w-36 bg-white/[0.04] rounded-lg animate-pulse" />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 w-full min-w-0">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="h-28 rounded-2xl bg-white/[0.03] border border-white/[0.04] animate-pulse" />
             ))}
@@ -423,7 +423,7 @@ export const HomeView: React.FC = () => {
   }
 
   return (
-    <div className="flex flex-col gap-6 animate-in fade-in duration-300 pb-10">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 animate-in fade-in duration-300 pb-10">
       {/* ─── Premium Greeting & Header Bar ─── */}
       <div className="relative flex items-center justify-between pt-2 pb-1">
         {/* Subtle ambient glow behind greeting */}
@@ -463,7 +463,7 @@ export const HomeView: React.FC = () => {
       </div>
 
       {/* ─── SECTION 1: RECENTLY PLAYED ─── */}
-      <section className="flex flex-col gap-3">
+      <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
         <SectionHeader
           title="Recently Played"
           subtitle={recentlyPlayed.length > 0 ? `${recentlyPlayed.length} track${recentlyPlayed.length === 1 ? '' : 's'} in history` : undefined}
@@ -475,7 +475,7 @@ export const HomeView: React.FC = () => {
         />
 
         {recentlyPlayed.length > 0 ? (
-          <div className="flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
             {recentlyPlayed.slice(0, 15).map((track) => renderTrackCard(track, recentlyPlayed))}
           </div>
         ) : (
@@ -501,9 +501,9 @@ export const HomeView: React.FC = () => {
 
       {/* ─── ENTERPRISE MUSIC DISCOVERY & TREND INTELLIGENCE FEED ─── */}
       {discoveryFeedSections.length > 0 && (
-        <div className="flex flex-col gap-5 pt-1">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-5 pt-1">
           {/* Discovery Group Category Switcher */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5">
+          <div className="w-full max-w-full min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5 aura-horizontal-carousel">
             {[
               { id: 'all', label: 'All Discovery' },
               { id: 'personalized', label: 'For You' },
@@ -533,7 +533,7 @@ export const HomeView: React.FC = () => {
           {discoveryFeedSections
             .filter((sec) => activeFeedGroup === 'all' || sec.group === activeFeedGroup)
             .map((sec) => (
-              <section key={sec.id} className="flex flex-col gap-3">
+              <section key={sec.id} className="w-full max-w-full min-w-0 flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-7 h-7 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0 text-[#00e5ff]">
@@ -571,7 +571,7 @@ export const HomeView: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none">
+                <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
                   {sec.tracks.map((track) => renderTrackCard(track, sec.tracks))}
                   {sec.has_more && (
                     <button
@@ -619,7 +619,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── SECTION 2: MADE FOR YOU SHELF ─── */}
       {madeForYouTracks.length > 1 && (
-        <section className="flex flex-col gap-3 px-4 py-4 rounded-3xl bg-gradient-to-br from-[var(--aura-accent,#00e5ff)]/[0.07] via-purple-500/[0.04] to-transparent border border-[var(--aura-accent,#00e5ff)]/[0.15] shadow-[0_0_28px_-8px_rgba(var(--aura-accent-rgb,0,229,255),0.12)]">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3 px-4 py-4 rounded-3xl bg-gradient-to-br from-[var(--aura-accent,#00e5ff)]/[0.07] via-purple-500/[0.04] to-transparent border border-[var(--aura-accent,#00e5ff)]/[0.15] shadow-[0_0_28px_-8px_rgba(var(--aura-accent-rgb,0,229,255),0.12)]">
           <SectionHeader
             title="Made for You"
             subtitle={
@@ -644,7 +644,7 @@ export const HomeView: React.FC = () => {
             }
           />
 
-          <div className="flex gap-3 overflow-x-auto pb-1 -mx-2 px-2 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-1 -mx-2 px-2 scrollbar-none aura-horizontal-carousel">
             {madeForYouTracks.slice(1, 13).map((track) => {
               const cand = hybridMadeForYou?.candidate_metadata?.find((c) => c.track.id === track.id);
               return renderTrackCard(
@@ -663,7 +663,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── SECTION 2b: DISCOVER WEEKLY ─── */}
       {discoverWeeklySection && discoverWeeklySection.tracks.length > 0 && (
-        <section className="flex flex-col gap-3 px-4 py-4 rounded-3xl bg-gradient-to-br from-emerald-500/[0.09] via-teal-500/[0.04] to-transparent border border-emerald-500/[0.18] shadow-[0_0_28px_-8px_rgba(16,185,129,0.12)]">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3 px-4 py-4 rounded-3xl bg-gradient-to-br from-emerald-500/[0.09] via-teal-500/[0.04] to-transparent border border-emerald-500/[0.18] shadow-[0_0_28px_-8px_rgba(16,185,129,0.12)]">
           <SectionHeader
             title="Discover Weekly"
             subtitle={discoverWeeklySection.subtitle || 'Your weekly mixtape of fresh sounds & undiscovered artists'}
@@ -691,7 +691,7 @@ export const HomeView: React.FC = () => {
             }
           />
 
-          <div className="flex gap-3 overflow-x-auto pb-1 -mx-2 px-2 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-1 -mx-2 px-2 scrollbar-none aura-horizontal-carousel">
             {discoverWeeklySection.tracks.slice(0, 15).map((track) => {
               const cand = discoverWeeklySection.candidate_metadata?.find((c) => c.track.id === track.id);
               return renderTrackCard(
@@ -708,7 +708,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── AURA RADAR: MUSIC DISCOVERY & RELEASE DROPS ─── */}
       {isRadarEnabled && (
-        <section className="flex flex-col gap-3 px-4 py-4 rounded-3xl bg-gradient-to-br from-[#00e5ff]/[0.06] via-purple-600/[0.04] to-transparent border border-white/[0.08] shadow-lg">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3 px-4 py-4 rounded-3xl bg-gradient-to-br from-[#00e5ff]/[0.06] via-purple-600/[0.04] to-transparent border border-white/[0.08] shadow-lg">
           <SectionHeader
             title="AURA Radar"
             subtitle={
@@ -726,7 +726,7 @@ export const HomeView: React.FC = () => {
           />
 
           {radarItems.length > 0 ? (
-            <div className="flex gap-3 overflow-x-auto pb-2 -mx-2 px-2 scrollbar-none">
+            <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-2 px-2 scrollbar-none aura-horizontal-carousel">
               {radarItems.map((item) => (
                 <div
                   key={item.id}
@@ -884,7 +884,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── SECTION 4: ACROSS LANGUAGES ─── */}
       {acrossLanguagesTracks.length > 0 && (
-        <section className="flex flex-col gap-3">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
           <SectionHeader
             title="Across Languages"
             subtitle={
@@ -899,7 +899,7 @@ export const HomeView: React.FC = () => {
           />
 
           {/* Interactive Language Filter Pills */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5">
+          <div className="w-full max-w-full min-w-0 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5 aura-horizontal-carousel">
             {[
               { id: 'all', label: 'All Languages' },
               { id: 'Telugu', label: 'Telugu' },
@@ -927,7 +927,7 @@ export const HomeView: React.FC = () => {
             })}
           </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
             {acrossLanguagesTracks.length > 0 ? (
               acrossLanguagesTracks.slice(0, 14).map((track) => {
                 const lang = resolveTrackLanguage(track);
@@ -945,7 +945,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── SECTION 5: MOOD MIX ─── */}
       {((moodMixSection && moodMixSection.tracks.length > 0) || moodMixTracks.length > 0) && (
-        <section className="flex flex-col gap-3">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
           <SectionHeader
             title="Mood Mix"
             subtitle="Vibe-matched selection · romantic · energetic · chill · emotional"
@@ -957,7 +957,7 @@ export const HomeView: React.FC = () => {
           />
 
           {/* Interactive Mood Filter Pills */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5">
+          <div className="w-full max-w-full min-w-0 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5 aura-horizontal-carousel">
             {[
               { id: 'all', label: 'All Moods', icon: Sparkles },
               { id: 'romantic', label: 'Romantic', icon: Heart },
@@ -985,7 +985,7 @@ export const HomeView: React.FC = () => {
             })}
           </div>
 
-          <div className="flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
             {moodMixTracks.length > 0 ? (
               moodMixTracks.slice(0, 12).map((track) => {
                 const mood = classifyTrackMood(track);
@@ -1002,7 +1002,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── SECTION 6: DISCOVER ARTISTS ─── */}
       {discoverArtistsTracks.length > 0 && (
-        <section className="flex flex-col gap-3">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
           <SectionHeader
             title="Discover Artists"
             subtitle={discoverArtistsSection?.subtitle || 'Distinct voices and related composers from your catalogue'}
@@ -1013,7 +1013,7 @@ export const HomeView: React.FC = () => {
             }
           />
 
-          <div className="flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
             {discoverArtistsTracks.slice(0, 12).map((track) => renderTrackCard(track, discoverArtistsTracks))}
           </div>
         </section>
@@ -1021,7 +1021,7 @@ export const HomeView: React.FC = () => {
 
       {/* ─── SECTION 7: TRENDING MUSIC ─── */}
       {trendingTracks.length > 0 && (
-        <section className="flex flex-col gap-3">
+        <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
           <SectionHeader
             title="Trending Music"
             subtitle={trendingSection?.subtitle || 'Popular global chart-toppers & fresh catalogue releases'}
@@ -1034,7 +1034,7 @@ export const HomeView: React.FC = () => {
             }
           />
 
-          <div className="flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none">
+          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
             {trendingTracks.slice(0, 14).map((track) => renderTrackCard(track, trendingTracks))}
           </div>
         </section>

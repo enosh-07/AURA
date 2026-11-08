@@ -138,7 +138,7 @@ export const AudioLabModal: React.FC = () => {
       onClick={() => setAudioLabOpen(false)}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-[#0c0d12] border border-white/10 rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col gap-4 text-white scrollbar-none"
+        className="relative w-full max-w-2xl min-w-0 max-h-[92vh] overflow-y-auto overflow-x-hidden bg-[#0c0d12] border border-white/10 rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col gap-4 text-white scrollbar-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ============================================================ */}

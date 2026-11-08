@@ -224,7 +224,7 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         {/* Results List */}
-        <div className="max-h-[60vh] overflow-y-auto p-3 flex flex-col gap-1">
+        <div className="max-h-[60vh] overflow-y-auto overflow-x-hidden p-3 flex flex-col gap-1">
           {/* Matching Tracks */}
           {matchingTracks.length > 0 && (
             <div className="mb-2">

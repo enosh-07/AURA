@@ -118,7 +118,7 @@ export const DownloadsView: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-32 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 pb-32 animate-in fade-in duration-300">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>

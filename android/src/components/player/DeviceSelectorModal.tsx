@@ -105,7 +105,7 @@ export const DeviceSelectorModal: React.FC = () => {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg bg-[#121110] border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl p-6 flex flex-col gap-4 text-white max-h-[88vh] overflow-y-auto"
+        className="w-full sm:max-w-lg bg-[#121110] border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl p-6 flex flex-col gap-4 text-white max-h-[88vh] overflow-y-auto overflow-x-hidden"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-4">

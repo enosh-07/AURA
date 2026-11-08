@@ -241,7 +241,7 @@ export const ArtistView: React.FC = () => {
   const completeness = discographyReport?.completeness;
 
   return (
-    <div className="flex flex-col gap-6 pb-32 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 pb-32 animate-in fade-in duration-300">
       {/* Top Bar: Back & Refresh */}
       <div className="flex items-center justify-between">
         <button
@@ -395,7 +395,7 @@ export const ArtistView: React.FC = () => {
       )}
 
       {/* Discography Navigation Filter Chips (All Required Categories) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-3.5 px-3.5 scrollbar-none">
+      <div className="w-full max-w-full min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
         {(
           [
             { id: 'all', label: 'All Releases', count: undefined },

@@ -215,7 +215,7 @@ export const AlbumView: React.FC = () => {
   };
 
     return (
-    <div className="flex flex-col gap-6 pb-36 animate-in fade-in duration-300 select-none max-w-4xl mx-auto w-full px-2 sm:px-4">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 pb-36 animate-in fade-in duration-300 select-none max-w-4xl mx-auto">
       {/* Top Navigation Row */}
       <div className="flex items-center justify-between pt-2">
         <button

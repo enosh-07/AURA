@@ -648,7 +648,7 @@ export const Mp3CutterView: React.FC = () => {
   const completedDownloads = downloads.filter((d) => d.status === 'complete' && d.localPath);
 
   return (
-    <div className="flex flex-col gap-6 pb-36 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 pb-36 animate-in fade-in duration-300">
       {/* Hidden audio element for editor preview & audition */}
       <audio
         ref={audioElementRef}

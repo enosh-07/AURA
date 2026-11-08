@@ -95,7 +95,7 @@ export const DownloadModal: React.FC = () => {
       onClick={closeDownloadModal}
     >
       <div
-        className="relative w-full sm:max-w-lg bg-[#121110] border-t sm:border border-white/[0.12] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl overflow-hidden flex flex-col gap-4 text-[#fbf6f1] max-h-[90vh] overflow-y-auto"
+        className="relative w-full sm:max-w-lg bg-[#121110] border-t sm:border border-white/[0.12] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 text-[#fbf6f1] max-h-[90vh] overflow-y-auto overflow-x-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile Pull Handle Indicator */}

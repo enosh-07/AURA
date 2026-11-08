@@ -158,7 +158,7 @@ export const PlaylistView: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-8 pb-32 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-8 pb-32 animate-in fade-in duration-300">
       {/* Back button */}
       <button
         onClick={() => setActiveView('library')}

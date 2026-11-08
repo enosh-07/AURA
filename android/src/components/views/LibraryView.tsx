@@ -124,7 +124,7 @@ export const LibraryView: React.FC = () => {
   ];
 
   return (
-    <div className="flex flex-col gap-5 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-5 animate-in fade-in duration-300">
       {/* Top Header */}
       <div className="flex items-center justify-between pt-1">
         <div>
@@ -142,7 +142,7 @@ export const LibraryView: React.FC = () => {
       </div>
 
       {/* Filter Chips Bar */}
-      <div className="flex gap-2 overflow-x-auto pb-1 -mx-3.5 px-3.5 scrollbar-none">
+      <div className="w-full max-w-full min-w-0 flex gap-2 overflow-x-auto pb-1 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
         {tabs.map((tab) => {
           const isSelected = activeTab === tab.id;
           return (
@@ -172,9 +172,9 @@ export const LibraryView: React.FC = () => {
 
       {/* Tab 1: Playlists */}
       {activeTab === 'playlists' && (
-        <div className="flex flex-col gap-4">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-4">
           {playlists.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 w-full min-w-0">
               {playlists.map((pl) => (
                 <div
                   key={pl.id}
@@ -220,7 +220,7 @@ export const LibraryView: React.FC = () => {
 
       {/* Tab 2: Liked Songs */}
       {activeTab === 'liked' && (
-        <div className="flex flex-col gap-3">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-3">
           {likedTracks.length > 0 ? (
             <>
               {/* Liked Hero Bar */}
@@ -280,7 +280,7 @@ export const LibraryView: React.FC = () => {
 
       {/* Tab 3: Offline Downloads */}
       {activeTab === 'downloads' && (
-        <div className="flex flex-col gap-3">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-3">
           {/* Storage & Quick Play Controls */}
           {downloadedTracks.length > 0 && (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-emerald-500/20 via-[#181a24] to-[#121319] border border-emerald-500/30 shadow-lg">
@@ -445,7 +445,7 @@ export const LibraryView: React.FC = () => {
 
       {/* Tab 4: Playback Timeline */}
       {activeTab === 'recent' && (
-        <div className="flex flex-col gap-4">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-4">
           {recentTracks.length > 0 ? (
             <>
               {/* Timeline Header Bar */}
@@ -528,7 +528,7 @@ export const LibraryView: React.FC = () => {
 
       {/* Tab 5: Local Imported Files */}
       {activeTab === 'local' && (
-        <div className="flex flex-col gap-3">
+        <div className="w-full max-w-full min-w-0 flex flex-col gap-3">
           {localTracks.length > 0 ? (
             <div className="flex flex-col gap-1 rounded-2xl bg-[#121319] p-2.5 border border-white/[0.08]">
               {localTracks.map((track, idx) => (

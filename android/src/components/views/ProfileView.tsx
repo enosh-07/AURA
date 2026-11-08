@@ -178,7 +178,7 @@ export const ProfileView: React.FC = () => {
   }
 
   return (
-    <div className="flex flex-col gap-6 pb-28 animate-in fade-in duration-300 max-w-6xl mx-auto">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 pb-28 animate-in fade-in duration-300 max-w-6xl mx-auto">
       {/* Feedback Alerts */}
       {error && (
         <div className="flex items-center justify-between p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm">

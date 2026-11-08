@@ -90,7 +90,7 @@ export const LocalMusicStudio: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-8 pb-32 animate-in fade-in duration-300">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-8 pb-32 animate-in fade-in duration-300">
       {/* Header */}
       <div>
         <span className="text-xs font-mono uppercase tracking-widest text-aura-amber font-bold flex items-center gap-1.5 mb-1">

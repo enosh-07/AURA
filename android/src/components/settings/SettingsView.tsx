@@ -1,4 +1,4 @@
-﻿import React, { useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { useSettingsStore, SettingsCategory } from '../../stores/useSettingsStore';
 import { useUIStore } from '../../stores/useUIStore';
 import { GeneralSection } from './categories/GeneralSection';
@@ -78,7 +78,7 @@ export const SettingsView: React.FC = () => {
   };
 
   return (
-    <div className="w-full flex flex-col gap-6 animate-in fade-in duration-200 pb-16">
+    <div className="w-full max-w-full min-w-0 flex flex-col gap-6 animate-in fade-in duration-200 pb-16">
       {/* Top Banner Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/5 pb-4">
         <div className="flex items-center gap-3">
