@@ -51,10 +51,20 @@ export class GoogleAuthService {
     if (envClientId && envClientId.trim().length > 0) {
       return envClientId.trim();
     }
-    return localStorage.getItem(this.STORAGE_KEY) || null;
+    // Security: localStorage override only permitted in dev builds.
+    // In production, an XSS attacker could overwrite this to redirect OAuth to a malicious app.
+    if ((import.meta as any).env?.DEV) {
+      return localStorage.getItem(this.STORAGE_KEY) || null;
+    }
+    return null;
   }
 
   public static setClientId(clientId: string): void {
+    // Security: Only allowed in development mode to prevent OAuth client ID hijacking via XSS.
+    if (!(import.meta as any).env?.DEV) {
+      console.warn('[GoogleAuthService] setClientId() is disabled in production builds. Set VITE_GOOGLE_CLIENT_ID in your environment.');
+      return;
+    }
     if (clientId && clientId.trim()) {
       localStorage.setItem(this.STORAGE_KEY, clientId.trim());
     } else {

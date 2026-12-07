@@ -1,11 +1,13 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useUIStore } from '../../stores/useUIStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useFeatureFlag } from '../../services/featureFlags.service';
 import { TrackArtwork } from '../common/TrackArtwork';
+import { extractArtworkPalette, ArtworkPalette } from '../../utils/paletteExtractor';
 import { Play, Pause, SkipForward, Heart } from 'lucide-react';
+import { useTrackPresentation } from '../../hooks/useTrackPresentation';
 
 export const MiniPlayer: React.FC = () => {
   const currentTrack = useAudioStore((state) => state.currentTrack);
@@ -16,18 +18,43 @@ export const MiniPlayer: React.FC = () => {
   const currentTime = useAudioStore((state) => state.currentTime);
   const duration = useAudioStore((state) => state.duration);
   const actualQuality = useAudioStore((state) => state.actualDeliveredQuality);
+  const aacProfile = useAudioStore((state) => state.aacProfile);
+  const presentation = useTrackPresentation();
 
   const isLiked = useLibraryStore((state) => (currentTrack ? state.isLiked(currentTrack.id) : false));
   const toggleLike = useLibraryStore((state) => state.toggleLike);
 
   const setFullscreenPlayerOpen = useUIStore((state) => state.setFullscreenPlayerOpen);
   const isFullscreenPlayerOpen = useUIStore((state) => state.isFullscreenPlayerOpen);
+  const setQualityPanelOpen = useUIStore((state) => state.setQualityPanelOpen);
 
   const gestures = useSettingsStore((state) => state.gestures);
   const isGesturePlayerEnabled = useFeatureFlag('gesturePlayer') && (gestures?.enabled !== false);
 
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
+  const isHorizontalSwipeRef = useRef<boolean | null>(null);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const [palette, setPalette] = useState<ArtworkPalette>({
+    primary: '#00e5ff',
+    secondary: '#8b5cf6',
+    ambient: '#0c0d12',
+    glow: '',
+    accentRgb: [0, 229, 255],
+  });
+
+  useEffect(() => {
+    if (!currentTrack) return;
+    let isCancelled = false;
+    extractArtworkPalette(currentTrack.artwork, currentTrack.accentColor || '#00e5ff')
+      .then((extracted) => {
+        if (!isCancelled && extracted) setPalette(extracted);
+      })
+      .catch(() => {});
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentTrack?.artwork, currentTrack?.id, currentTrack?.accentColor]);
 
   if (!currentTrack || isFullscreenPlayerOpen) return null;
 
@@ -43,14 +70,34 @@ export const MiniPlayer: React.FC = () => {
     if (target.closest('button, [role="slider"], input')) return;
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
+    isHorizontalSwipeRef.current = null;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!isGesturePlayerEnabled || touchStartX.current === null || touchStartY.current === null) return;
+    const deltaX = e.touches[0].clientX - touchStartX.current;
+    const deltaY = e.touches[0].clientY - touchStartY.current;
+    if (isHorizontalSwipeRef.current === null) {
+      if (Math.abs(deltaX) > 10 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
+        isHorizontalSwipeRef.current = true;
+      } else if (Math.abs(deltaY) > 10) {
+        isHorizontalSwipeRef.current = false;
+      }
+    }
+    if (isHorizontalSwipeRef.current) {
+      const clamped = Math.sign(deltaX) * Math.min(48, Math.pow(Math.abs(deltaX), 0.8) * 2);
+      setSwipeOffset(clamped);
+    }
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
+    setSwipeOffset(0);
     if (!isGesturePlayerEnabled || touchStartX.current === null || touchStartY.current === null) return;
     const deltaX = e.changedTouches[0].clientX - touchStartX.current;
     const deltaY = e.changedTouches[0].clientY - touchStartY.current;
     touchStartX.current = null;
     touchStartY.current = null;
+    isHorizontalSwipeRef.current = null;
 
     const absX = Math.abs(deltaX);
     const absY = Math.abs(deltaY);
@@ -72,33 +119,34 @@ export const MiniPlayer: React.FC = () => {
     }
   };
 
-  const qualityBadge = actualQuality?.isLossless
-    ? 'LOSSLESS'
-    : actualQuality?.qualityTier === 'HIGH'
-    ? 'HQ'
-    : currentTrack.codec === 'FLAC'
-    ? 'LOSSLESS'
-    : null;
+  const qualityBadge = presentation.qualityBadgeLabel;
+  const [r, g, b] = palette.accentRgb;
 
   return (
     <div
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onClick={() => setFullscreenPlayerOpen(true)}
       style={{
-        backgroundColor: 'rgba(12, 13, 18, 0.96)',
-        borderColor: isPlaying ? 'rgba(var(--aura-accent-rgb, 0, 229, 255), 0.2)' : 'rgba(255, 255, 255, 0.08)',
-        boxShadow: isPlaying ? '0 12px 32px -8px rgba(0, 0, 0, 0.8), 0 0 20px -5px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.12)' : '0 12px 30px -10px rgba(0, 0, 0, 0.75)',
+        background: `linear-gradient(125deg, rgba(${r}, ${g}, ${b}, ${isPlaying ? 0.16 : 0.08}) 0%, rgba(12, 14, 20, 0.92) 55%, rgba(10, 12, 18, 0.94) 100%)`,
+        borderColor: isPlaying ? `rgba(${r}, ${g}, ${b}, 0.32)` : 'rgba(255, 255, 255, 0.1)',
+        boxShadow: isPlaying
+          ? `0 14px 36px -8px rgba(0, 0, 0, 0.85), 0 0 24px -6px rgba(${r}, ${g}, ${b}, 0.22)`
+          : '0 12px 32px -10px rgba(0, 0, 0, 0.8)',
+        transform: swipeOffset !== 0 ? `translateX(${swipeOffset}px)` : undefined,
+        transition: swipeOffset === 0 ? 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.3s ease, box-shadow 0.3s ease' : 'none',
       }}
-      className="fixed bottom-[calc(var(--mobile-nav-height,3.5rem)+var(--safe-area-bottom,0px)+0.375rem)] md:bottom-0 left-2 right-2 md:left-0 md:right-0 z-30 md:z-40 rounded-2xl md:rounded-none backdrop-blur-2xl border md:border-t md:border-x-0 md:border-b-0 px-3 py-2.5 select-none transition-all cursor-pointer overflow-hidden active:scale-[0.995]"
+      className="fixed bottom-[calc(var(--mobile-nav-height,3.5rem)+var(--safe-area-bottom,0px)+0.375rem)] md:bottom-0 left-2 right-2 md:left-0 md:right-0 z-30 md:z-40 rounded-2xl md:rounded-none backdrop-blur-2xl border md:border-t md:border-x-0 md:border-b-0 px-3 py-2.5 select-none cursor-pointer overflow-hidden active:scale-[0.995]"
     >
-      {/* Top Track Progress Bar with Accent Shimmer */}
+      {/* Top Track Edge Progress Bar with Artwork-Adaptive Accent */}
       <div className="absolute top-0 left-0 right-0 h-[2.5px] bg-white/[0.08]">
         <div
           className="h-full transition-all duration-200"
           style={{
             width: `${percent}%`,
-            background: 'linear-gradient(90deg, var(--aura-accent, #00e5ff), #8b5cf6)',
+            background: `linear-gradient(90deg, ${palette.primary}, ${palette.secondary})`,
+            boxShadow: `0 0 8px rgba(${r}, ${g}, ${b}, 0.55)`,
           }}
         />
       </div>
@@ -121,10 +169,13 @@ export const MiniPlayer: React.FC = () => {
           </div>
 
           <div className="flex flex-col min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className={`text-sm font-semibold truncate leading-tight transition-colors ${
-                isPlaying ? 'text-white' : 'text-slate-200'
-              }`}>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`text-sm font-semibold truncate leading-tight transition-colors ${
+                  isPlaying ? 'text-white' : 'text-slate-200'
+                }`}
+                title={currentTrack.title}
+              >
                 {currentTrack.title}
               </span>
               {isPlaying && (
@@ -134,22 +185,30 @@ export const MiniPlayer: React.FC = () => {
                   <span className="w-[2px] h-1.5 bg-[var(--aura-accent,#00e5ff)] rounded-full animate-[eqBarPulse_0.8s_ease-in-out_0.4s_infinite]" />
                 </div>
               )}
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
+              <span className="text-xs text-slate-400 truncate leading-tight">
+                {currentTrack.artist}
+              </span>
               {qualityBadge && (
-                <span
-                  className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold shrink-0"
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setQualityPanelOpen(true);
+                  }}
+                  className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold shrink-0 hover:brightness-125 transition-all active:scale-95 cursor-pointer shadow-sm"
                   style={{
                     backgroundColor: 'rgba(var(--aura-accent-rgb, 0, 229, 255), 0.15)',
                     color: 'var(--aura-accent, #00e5ff)',
                     border: '1px solid rgba(var(--aura-accent-rgb, 0, 229, 255), 0.25)',
                   }}
+                  title="Tap to change Audio Quality & AAC Profiles"
+                  aria-label="Audio Quality Settings"
                 >
                   {qualityBadge}
-                </span>
+                </button>
               )}
             </div>
-            <span className="text-xs text-slate-400 truncate mt-0.5 leading-tight">
-              {currentTrack.artist}
-            </span>
           </div>
         </div>
 

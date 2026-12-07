@@ -59,7 +59,7 @@ export class ArtistDiscographyService {
       return cached;
     }
 
-    const cleanArtist = artistName.trim();
+    const cleanArtist = trackIntelligenceService.extractArtists(artistName.trim()).primary;
     const encodedArtist = encodeURIComponent(cleanArtist);
 
     const allRawAlbums: Album[] = [];
@@ -365,21 +365,29 @@ export class ArtistDiscographyService {
     const featuredAppearances: Track[] = [];
     const topTracksPool: Track[] = [];
     const colabsMap = new Map<string, { artist_name: string; artist_id: string; release_count: number; sample_releases: string[] }>();
-    const normCleanArtist = cleanArtist.toLowerCase();
+    const normCleanArtist = trackIntelligenceService.normalizeString(cleanArtist);
 
     for (const t of consolidatedTracks) {
       const extracted = trackIntelligenceService.extractArtists(t.artist);
-      const isPrimary = extracted.primary.toLowerCase().includes(normCleanArtist) ||
-        normCleanArtist.includes(extracted.primary.toLowerCase());
+      const normPrimary = trackIntelligenceService.normalizeString(extracted.primary);
+      const normAll = extracted.all.map((a) => trackIntelligenceService.normalizeString(a));
+
+      const isPrimary =
+        normPrimary === normCleanArtist ||
+        (normCleanArtist.length >= 4 && (normPrimary.startsWith(normCleanArtist) || normCleanArtist.startsWith(normPrimary)));
+      const isContributing =
+        normAll.includes(normCleanArtist) ||
+        normAll.some((a) => normCleanArtist.length >= 4 && (a.startsWith(normCleanArtist) || normCleanArtist.startsWith(a)));
 
       if (isPrimary) {
         topTracksPool.push(t);
-      } else {
+      } else if (isContributing) {
         featuredAppearances.push(t);
       }
 
       for (const other of extracted.all) {
-        if (!other.toLowerCase().includes(normCleanArtist) && !normCleanArtist.includes(other.toLowerCase())) {
+        const normOther = trackIntelligenceService.normalizeString(other);
+        if (normOther !== normCleanArtist && normOther.length > 1) {
           const colabKey = other.toLowerCase();
           const existing = colabsMap.get(colabKey) || {
             artist_name: other,
@@ -465,7 +473,9 @@ export class ArtistDiscographyService {
     let filtered = [...releases];
 
     if (type !== 'all') {
-      filtered = filtered.filter((r) => r.releaseType === type);
+      filtered = filtered.filter(
+        (r) => (r.releaseType || '').toLowerCase() === type.toLowerCase()
+      );
     }
 
     switch (order) {

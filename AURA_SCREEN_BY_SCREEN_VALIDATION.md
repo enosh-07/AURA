@@ -180,3 +180,4 @@ All screens demonstrated **zero horizontal overflow** ($\text{scrollWidth} \le \
   - Mini-Player floats symmetrically $8\text{px}$ from both screen edges ($344\text{px}$ on $360\text{px}$ screen, $374\text{px}$ on $390\text{px}$ screen).
   - MobileNav spans $100\%$ of device width with $56\text{px}$ base height $+ 24\text{px}$ navigation bar padding.
   - Zero misalignment or horizontal disparity with page content.
+

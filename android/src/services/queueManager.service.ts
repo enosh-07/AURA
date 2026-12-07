@@ -14,6 +14,7 @@ import { audioEventAdapter } from '../audio/AudioEventAdapter';
 import { audioEngine } from '../audio/AudioEngine';
 import { useSettingsStore } from '../stores/useSettingsStore';
 import { trackIntelligenceService } from './trackIntelligence.service';
+import { harmonicIntelligenceService } from './harmonicIntelligence.service';
 
 export interface QueueSnapshot {
   currentTrack: Track | null;
@@ -59,7 +60,7 @@ export class QueueManagerService {
 
   // Playback Policies
   private autoplay = true;
-  private repeat: RepeatMode = 'all';
+  private repeat: RepeatMode = 'off';
   private shuffle = false;
   private playOnce = false;
 
@@ -178,11 +179,15 @@ export class QueueManagerService {
       }
     });
 
-    // Automatically sync upcoming lookahead track to native ExoPlayer playlist
+    // Automatically sync full native ExoPlayer queue (and upcoming lookahead)
     try {
-      const nextUpcoming = this.getNextUpcomingTrack();
-      if (nextUpcoming) {
-        audioEngine.setNextTrack(nextUpcoming);
+      if (snap.effectiveQueue.length > 1 && snap.currentTrack) {
+        audioEngine.syncNativeQueue(snap.effectiveQueue, snap.currentTrack, snap.repeat);
+      } else {
+        const nextUpcoming = this.getNextUpcomingTrack();
+        if (nextUpcoming) {
+          audioEngine.setNextTrack(nextUpcoming);
+        }
       }
     } catch (_) {}
   }
@@ -516,8 +521,12 @@ export class QueueManagerService {
           }
         }
       }
-      // Check Repeat All
-      if (this.repeat === 'all' && this.contextQueue.length > 0) {
+      // Check Repeat All (wrap multi-track queues cleanly, and wrap 1-track queues on natural completion unless Autoplay should advance manual skips)
+      if (
+        this.repeat === 'all' &&
+        this.contextQueue.length > 0 &&
+        !(this.contextQueue.length === 1 && reason === 'manual' && this.autoplay)
+      ) {
         this.contextIndex = 0;
         const loopedTrack = this.contextQueue[0];
         this.currentTrack = loopedTrack;
@@ -552,8 +561,35 @@ export class QueueManagerService {
           // Bounded await for fresh recommendations: never block next-track progression indefinitely
           await Promise.race([
             this.generateSmartContinuation(fromTrack, ++this.generationToken),
-            new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+            new Promise<void>((resolve) => setTimeout(resolve, 4000)),
           ]);
+        }
+
+        // Guaranteed fallback 1: If recommendationQueue is still empty, query similar tracks directly
+        if (this.recommendationQueue.length === 0 && fromTrack) {
+          try {
+            const fallbackTracks = await apiClient.getSimilarTracks(fromTrack.id, 10, fromTrack);
+            if (fallbackTracks && fallbackTracks.length > 0) {
+              const existingIds = new Set([fromTrack.id, ...this.contextQueue.map((t) => t.id)]);
+              const valid = fallbackTracks.filter((t) => t && t.id && !existingIds.has(t.id));
+              if (valid.length > 0) {
+                this.recommendationQueue.push(...valid);
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Guaranteed fallback 2: Discover mix or trending tracks
+        if (this.recommendationQueue.length === 0 && fromTrack) {
+          try {
+            const discover = await apiClient.getDiscoverMix();
+            if (discover && discover.length > 0) {
+              const valid = discover.filter((t) => t && t.id && t.id !== fromTrack.id);
+              if (valid.length > 0) {
+                this.recommendationQueue.push(...valid);
+              }
+            }
+          } catch (_) {}
         }
 
         if (this.recommendationQueue.length > 0) {
@@ -780,7 +816,12 @@ export class QueueManagerService {
         (c.artist.toLowerCase().includes(seedTrack.artist.toLowerCase()) ||
           seedTrack.artist.toLowerCase().includes(c.artist.toLowerCase()));
 
-      const finalScore = isSameArtist ? base.score + 50 : base.score;
+      const harmonicComp = harmonicIntelligenceService.evaluateCompatibility(
+        harmonicIntelligenceService.getTrackHarmonicInfo(seedTrack),
+        harmonicIntelligenceService.getTrackHarmonicInfo(c)
+      );
+      const harmonicBonus = Math.round((harmonicComp.score / 100) * 15);
+      const finalScore = (isSameArtist ? base.score + 50 : base.score) + harmonicBonus;
       return { ...base, score: finalScore };
     });
 
@@ -826,6 +867,14 @@ export class QueueManagerService {
         import('./radio.service').then(({ radioService }) => {
           radioService.replenishCurrentSession().catch(() => {});
         }).catch(() => {});
+      }
+    }
+
+    // Proactive Autoplay recommendation pre-generation when queue is near end
+    if (this.autoplay && !this.isRadioActive && (percent >= 0.50 || remaining <= 45)) {
+      const remainingContext = this.contextQueue.length - this.contextIndex - 1;
+      if (remainingContext <= 0 && this.recommendationQueue.length < 3 && this.currentTrack) {
+        this.generateSmartContinuation(this.currentTrack, this.generationToken).catch(() => {});
       }
     }
   }
@@ -934,6 +983,62 @@ export class QueueManagerService {
 
     this.currentTrack = track;
     this.notifyListeners();
+  }
+
+  /**
+   * Reconciles QueueManager state to match a track ID that ExoPlayer transitioned to natively
+   * (e.g., while playing multiple tracks in the background or skipping via Bluetooth/Lock Screen).
+   */
+  public syncToTrackById(mediaId?: string, title?: string): Track | null {
+    if (!mediaId && !title) return null;
+
+    if (
+      this.currentTrack &&
+      ((mediaId && this.currentTrack.id === mediaId) ||
+        (!mediaId && title && this.currentTrack.title === title))
+    ) {
+      return this.currentTrack;
+    }
+
+    const uIdx = this.userQueue.findIndex(
+      (t) => (mediaId && t.id === mediaId) || (title && t.title === title)
+    );
+    if (uIdx !== -1) {
+      const [found] = this.userQueue.splice(uIdx, 1);
+      this.currentTrack = found;
+      this.notifyListeners();
+      return found;
+    }
+
+    const cIdx = this.contextQueue.findIndex(
+      (t) => (mediaId && t.id === mediaId) || (title && t.title === title)
+    );
+    if (cIdx !== -1) {
+      this.contextIndex = cIdx;
+      const found = this.contextQueue[cIdx];
+      this.currentTrack = found;
+      if (this.shuffle && this.shuffledIndices.length === this.contextQueue.length) {
+        const sPtr = this.shuffledIndices.indexOf(cIdx);
+        if (sPtr !== -1) {
+          this.shufflePointer = sPtr;
+        }
+      }
+      this.notifyListeners();
+      return found;
+    }
+
+    const rIdx = this.recommendationQueue.findIndex(
+      (t) => (mediaId && t.id === mediaId) || (title && t.title === title)
+    );
+    if (rIdx !== -1) {
+      const found = this.recommendationQueue[rIdx];
+      this.recommendationQueue.splice(0, rIdx + 1);
+      this.currentTrack = found;
+      this.notifyListeners();
+      return found;
+    }
+
+    return null;
   }
 
   private async prefetchCandidate(track: Track): Promise<void> {
@@ -1235,6 +1340,29 @@ export class QueueManagerService {
 
   public getPlaybackContext(): PlaybackContext | null {
     return this.playbackContext;
+  }
+
+  /**
+   * Expands the active context queue when deferred album/playlist metadata finishes loading
+   * after playback already started from a partial/optimistic subset.
+   */
+  public updateContextTracksIfActive(contextId: string, fullTracks: Track[]): void {
+    if (!contextId || !Array.isArray(fullTracks) || fullTracks.length <= 1) return;
+    if (!this.playbackContext || this.playbackContext.id !== contextId || !this.currentTrack) return;
+    if (this.contextQueue.length >= fullTracks.length) return;
+
+    const matchIdx = fullTracks.findIndex(
+      (t) => t.id === this.currentTrack!.id || trackIntelligenceService.areTracksEquivalent(t, this.currentTrack!)
+    );
+    if (matchIdx === -1) return;
+
+    this.contextQueue = [...fullTracks];
+    this.contextIndex = matchIdx;
+    this.playbackContext = { ...this.playbackContext, tracks: fullTracks };
+    if (this.shuffle) {
+      this.generateShuffledOrder();
+    }
+    this.notifyListeners();
   }
 
   // ─────────────────────────────────────────────────────────────

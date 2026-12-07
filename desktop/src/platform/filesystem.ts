@@ -144,8 +144,38 @@ export async function readLocalAudioFile(path: string): Promise<Uint8Array> {
     throw new Error('Invalid file path: path is empty');
   }
 
-  // Web Blob / Object URL / Network URL
-  if (path.startsWith('blob:') || path.startsWith('http://') || path.startsWith('https://')) {
+  // Web Blob / Object URL
+  if (path.startsWith('blob:')) {
+    const res = await fetch(path);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch audio stream: ${res.statusText} (${res.status})`);
+    }
+    const buf = await res.arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
+  // Network URL — only allow trusted hosts to prevent client-side SSRF.
+  // An attacker supplying a crafted URL could cause the app to make arbitrary network requests.
+  if (path.startsWith('http://') || path.startsWith('https://')) {
+    const TRUSTED_AUDIO_HOST_PATTERNS = [
+      /\.r2\.cloudflarestorage\.com$/i,
+      /\.akamaized\.net$/i,
+      /\.saavncdn\.com$/i,
+      /\.mzstatic\.com$/i,
+      /\.audius\.co$/i,
+      /^localhost(:\d+)?$/i,
+      /^127\.0\.0\.1(:\d+)?$/i,
+      /^10\.0\.2\.2(:\d+)?$/i,
+    ];
+    let hostname: string;
+    try {
+      hostname = new URL(path).hostname;
+    } catch {
+      throw new Error(`Invalid audio URL: ${path}`);
+    }
+    if (!TRUSTED_AUDIO_HOST_PATTERNS.some((re) => re.test(hostname))) {
+      throw new Error(`[Security] Blocked fetch from untrusted audio host: ${hostname}`);
+    }
     const res = await fetch(path);
     if (!res.ok) {
       throw new Error(`Failed to fetch audio stream: ${res.statusText} (${res.status})`);
@@ -300,6 +330,11 @@ export function sanitizeFilename(name: string): string {
 
   if (!cleaned || cleaned.replace(/_+/g, '').length === 0) {
     return 'untitled_track';
+  }
+
+  // Block Windows reserved device names which cause filesystem errors (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i.test(cleaned)) {
+    cleaned = `_${cleaned}`;
   }
 
   return cleaned.slice(0, 100);

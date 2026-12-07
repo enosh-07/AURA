@@ -21,6 +21,7 @@ export const Header: React.FC = () => {
   const setSearchQuery = useUIStore((state) => state.setSearchQuery);
   const setActiveView = useUIStore((state) => state.setActiveView);
   const activeView = useUIStore((state) => state.activeView);
+  const previousView = useUIStore((state) => state.previousView);
   const setAudioLabOpen = useUIStore((state) => state.setAudioLabOpen);
 
   const { user, isAuthenticated, setAuthModalOpen, logout } = useAuthStore();
@@ -32,19 +33,15 @@ export const Header: React.FC = () => {
   const checkBackendHealth = useBackendDiagnosticsStore((s) => s.checkHealth);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      checkBackendHealth();
-    }, 15000);
-    return () => clearInterval(interval);
+    // Check backend health once on initial load rather than aggressive mobile battery polling
+    checkBackendHealth();
   }, [checkBackendHealth]);
 
   const isNestedView =
     activeView === 'playlist' ||
     activeView === 'artist' ||
     activeView === 'album' ||
-    activeView === 'cutter' ||
     activeView === 'profile' ||
-    activeView === 'downloads' ||
     activeView === 'insights';
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -66,7 +63,7 @@ export const Header: React.FC = () => {
           <div className="flex items-center gap-2">
             {isNestedView ? (
               <button
-                onClick={() => setActiveView('home')}
+                onClick={() => setActiveView(previousView && previousView !== activeView ? previousView : 'home')}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 hover:text-white transition-all text-xs font-medium active:scale-95"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -157,10 +154,10 @@ export const Header: React.FC = () => {
               <Sliders className="w-3.5 h-3.5" style={{ color: 'var(--aura-accent, #00e5ff)' }} />
             </button>
 
-            {/* Settings */}
+            {/* Settings (hidden on mobile sub-pages to keep header spacious) */}
             <button
               onClick={() => setActiveView('settings')}
-              className={`w-8 h-8 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border flex items-center justify-center transition-all active:scale-95 ${
+              className={`${isNestedView ? 'hidden md:flex' : 'flex'} w-8 h-8 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border items-center justify-center transition-all active:scale-95 ${
                 activeView === 'settings'
                   ? ''
                   : 'border-white/[0.06] text-slate-300 hover:text-white'

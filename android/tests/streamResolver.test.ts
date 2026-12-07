@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { audioEngine } from '../src/audio/AudioEngine';
+import { apiClient } from '../src/services/apiClient';
 import { Track } from '../src/types/audio';
 
 function createMockSaavnTrack(id: string, bitUrl = '320'): Track {
@@ -86,6 +87,29 @@ describe('AudioEngine Stream Resolver & Quality Tier Adapter', () => {
       const isItunes = itunesTrack.id.startsWith('itunes_') || itunesTrack.audioUrl.includes('apple.com');
       expect(isItunes).toBe(true);
       expect(itunesTrack.bitrate).toBe(256);
+    });
+
+    it('identifies Audius tracks by ID and Audius discovery domain', () => {
+      const audiusTrack: Track = {
+        id: 'audius_275200',
+        title: 'Tech House Hit',
+        artist: 'Guido Santiago',
+        duration: 240,
+        audioUrl: 'https://discoveryprovider.audius.co/v1/tracks/275200/stream?app_name=AURA',
+        codec: 'MP3',
+        bitrate: 320,
+        qualityTier: 'HIGH',
+        isOnline: true,
+      };
+      const isAudius = audiusTrack.id.startsWith('audius_') || audiusTrack.audioUrl.includes('audius.co');
+      expect(isAudius).toBe(true);
+      expect(audiusTrack.codec).toBe('MP3');
+      expect(audiusTrack.bitrate).toBe(320);
+    });
+
+    it('normalizes audius track ID to embedded online stream route', () => {
+      const normalized = apiClient.normalizeAudioUrl(undefined, 'audius_275200');
+      expect(normalized).toContain('/tracks/online/audius_275200/stream');
     });
 
     it('distinguishes local blob streams from remote CDN streams', () => {

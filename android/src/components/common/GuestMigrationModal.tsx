@@ -27,9 +27,20 @@ export const GuestMigrationModal: React.FC = () => {
         return;
       }
 
-      // Check if user already dismissed migration in this browser session
-      const dismissed = sessionStorage.getItem(`aura_migration_dismissed_${user.id}`);
-      if (dismissed) return;
+      // Only show migration modal if the user actually just logged in from a guest session
+      const justLoggedIn = sessionStorage.getItem('aura_just_logged_in') === 'true';
+      const isDismissed = localStorage.getItem('aura_guest_migration_dismissed') === 'true';
+      const resolved = localStorage.getItem(`aura_guest_migration_resolved_${user.id}`);
+      if (!justLoggedIn || isDismissed || resolved) {
+        // Automatically clear any stale guest data and mark dismissed so it never repeatedly prompts
+        idbService.clearAllGuestData().catch(() => {});
+        localStorage.setItem('aura_guest_migration_dismissed', 'true');
+        if (user.id) {
+          localStorage.setItem(`aura_guest_migration_resolved_${user.id}`, 'keep_separate');
+        }
+        setIsOpen(false);
+        return;
+      }
 
       try {
         const hasData = await idbService.hasGuestData();
@@ -57,9 +68,13 @@ export const GuestMigrationModal: React.FC = () => {
   }, [isAuthenticated, user?.id]);
 
   const handleDismiss = () => {
+    localStorage.setItem('aura_guest_migration_dismissed', 'true');
     if (user?.id) {
-      sessionStorage.setItem(`aura_migration_dismissed_${user.id}`, 'true');
+      // Persist permanently in localStorage so user is NEVER repeatedly prompted on app launch
+      localStorage.setItem(`aura_guest_migration_resolved_${user.id}`, 'keep_separate');
     }
+    // Cleanly clear guest store so subsequent checks never trip
+    idbService.clearAllGuestData().catch(() => {});
     setIsOpen(false);
   };
 
@@ -68,15 +83,21 @@ export const GuestMigrationModal: React.FC = () => {
     try {
       const result = await migrateGuestDataToServer();
       setMigrationResult(result);
-      if (result.success && user?.id) {
-        sessionStorage.setItem(`aura_migration_dismissed_${user.id}`, 'true');
+      localStorage.setItem('aura_guest_migration_dismissed', 'true');
+      if (user?.id) {
+        localStorage.setItem(`aura_guest_migration_resolved_${user.id}`, 'imported');
       }
+      await idbService.clearAllGuestData().catch(() => {});
     } catch (err) {
       setMigrationResult({
         migratedLikes: 0,
         migratedPlaylists: 0,
         success: false,
       });
+      localStorage.setItem('aura_guest_migration_dismissed', 'true');
+      if (user?.id) {
+        localStorage.setItem(`aura_guest_migration_resolved_${user.id}`, 'error_retained');
+      }
     } finally {
       setIsMigrating(false);
     }
@@ -85,66 +106,74 @@ export const GuestMigrationModal: React.FC = () => {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-md overflow-hidden rounded-2xl bg-gradient-to-b from-neutral-900 via-neutral-900/95 to-black p-6 border border-white/10 shadow-2xl">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleDismiss();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in select-none"
+    >
+      <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-[#121318] p-6 border border-white/10 shadow-2xl">
         {/* Glow Accent */}
         <div className="absolute -top-24 -left-24 w-48 h-48 bg-aura-cyan/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-aura-accent/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-purple-500/20 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="relative z-10">
+        <div className="relative z-10 flex flex-col gap-4">
+          {/* Header */}
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
-            <div className="flex items-center gap-2">
-              <div className="p-2 rounded-xl bg-aura-accent/10 text-aura-accent border border-aura-accent/20">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-aura-cyan/15 text-aura-cyan border border-aura-cyan/30 flex items-center justify-center">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">Import Guest Library</h3>
-                <p className="text-xs text-neutral-400">Merge local music into your account</p>
+                <h3 className="text-base font-bold text-white tracking-tight">Import Guest Library</h3>
+                <p className="text-xs text-zinc-400">Merge local music into your account</p>
               </div>
             </div>
             <button
               onClick={handleDismiss}
               disabled={isMigrating}
-              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors active:scale-95"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {migrationResult ? (
-            <div className="py-6 text-center">
+            <div className="py-4 text-center flex flex-col items-center gap-3">
               {migrationResult.success ? (
                 <>
-                  <div className="inline-flex p-3 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-3">
-                    <CheckCircle2 className="w-8 h-8" />
+                  <div className="w-12 h-12 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center">
+                    <CheckCircle2 className="w-6 h-6" />
                   </div>
-                  <h4 className="text-lg font-semibold text-white mb-1">Library Synchronized!</h4>
-                  <p className="text-sm text-neutral-300 max-w-xs mx-auto mb-4">
-                    Successfully imported {migrationResult.migratedLikes} liked tracks and{' '}
-                    {migrationResult.migratedPlaylists} playlists into <b>{user?.name}</b>.
-                  </p>
+                  <div>
+                    <h4 className="text-base font-bold text-white">Library Synchronized!</h4>
+                    <p className="text-xs text-zinc-400 max-w-xs mx-auto mt-1 leading-relaxed">
+                      Successfully imported {migrationResult.migratedLikes} liked tracks and{' '}
+                      {migrationResult.migratedPlaylists} playlists into <b className="text-white">{user?.name}</b>.
+                    </p>
+                  </div>
                   <button
-                    onClick={() => setIsOpen(false)}
-                    className="w-full py-2.5 rounded-xl bg-gradient-to-r from-aura-accent to-aura-cyan text-black font-semibold hover:opacity-90 transition-opacity"
+                    onClick={handleDismiss}
+                    className="w-full py-3 rounded-2xl bg-aura-cyan text-black font-bold text-xs font-mono hover:bg-cyan-300 transition-colors shadow-glow-cyan/20 active:scale-98 mt-2"
                   >
                     Done
                   </button>
                 </>
               ) : (
                 <>
-                  <p className="text-sm text-rose-400 mb-4">
+                  <p className="text-xs text-rose-400 mb-2">
                     Migration encountered an issue. Local items have been safely retained.
                   </p>
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 w-full">
                     <button
                       onClick={handleMigrate}
-                      className="flex-1 py-2 rounded-xl bg-white/10 text-white font-medium hover:bg-white/20 transition-colors"
+                      className="flex-1 py-2.5 rounded-xl bg-white/10 text-white font-medium text-xs hover:bg-white/20 transition-colors active:scale-98"
                     >
                       Retry
                     </button>
                     <button
                       onClick={handleDismiss}
-                      className="flex-1 py-2 rounded-xl bg-neutral-800 text-neutral-400 font-medium hover:text-white transition-colors"
+                      className="flex-1 py-2.5 rounded-xl bg-zinc-800 text-zinc-400 font-medium text-xs hover:text-white transition-colors active:scale-98"
                     >
                       Close
                     </button>
@@ -153,38 +182,38 @@ export const GuestMigrationModal: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="py-4">
-              <p className="text-sm text-neutral-300 mb-4 leading-relaxed">
-                We detected music saved on this device during your guest session. Would you like to merge them into your permanent account (<b>{user?.name}</b>)?
+            <div className="flex flex-col gap-4">
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                We detected music saved on this device during your guest session. Would you like to merge them into your permanent account (<b className="text-white">{user?.name}</b>)?
               </p>
 
-              <div className="grid grid-cols-2 gap-3 mb-4">
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/5">
-                  <Music className="w-5 h-5 text-aura-accent" />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5">
+                  <Music className="w-5 h-5 text-aura-cyan" />
                   <div>
-                    <div className="text-lg font-bold text-white">{guestLikesCount}</div>
-                    <div className="text-xs text-neutral-400">Liked Songs</div>
+                    <div className="text-lg font-bold text-white font-mono">{guestLikesCount}</div>
+                    <div className="text-[11px] text-zinc-400">Liked Songs</div>
                   </div>
                 </div>
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/5">
-                  <ListMusic className="w-5 h-5 text-aura-cyan" />
+                <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5">
+                  <ListMusic className="w-5 h-5 text-purple-400" />
                   <div>
-                    <div className="text-lg font-bold text-white">{guestPlaylistsCount}</div>
-                    <div className="text-xs text-neutral-400">Playlists</div>
+                    <div className="text-lg font-bold text-white font-mono">{guestPlaylistsCount}</div>
+                    <div className="text-[11px] text-zinc-400">Playlists</div>
                   </div>
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-aura-cyan/5 border border-aura-cyan/15 text-xs text-aura-cyan/90 mb-5 leading-normal">
+              <div className="p-3 rounded-xl bg-aura-cyan/5 border border-aura-cyan/15 text-[11px] text-aura-cyan/90 leading-relaxed">
                 ✓ Non-destructive: Duplicates will be safely skipped. Local guest cache is only cleared after server confirmation.
               </div>
 
-              <div className="flex gap-3">
+              <div className="flex gap-3 pt-1">
                 <button
                   type="button"
                   onClick={handleDismiss}
                   disabled={isMigrating}
-                  className="flex-1 py-2.5 rounded-xl border border-white/10 text-neutral-300 hover:text-white hover:bg-white/5 font-medium text-sm transition-colors"
+                  className="flex-1 py-3 rounded-2xl border border-white/10 text-zinc-300 hover:text-white hover:bg-white/5 font-semibold text-xs font-mono transition-all active:scale-98"
                 >
                   Keep Separate
                 </button>
@@ -192,16 +221,16 @@ export const GuestMigrationModal: React.FC = () => {
                   type="button"
                   onClick={handleMigrate}
                   disabled={isMigrating}
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-aura-accent to-aura-cyan text-black font-semibold text-sm hover:opacity-95 transition-opacity flex items-center justify-center gap-2"
+                  className="flex-1 py-3 rounded-2xl bg-aura-cyan text-black font-bold text-xs font-mono hover:bg-cyan-300 transition-all flex items-center justify-center gap-2 shadow-glow-cyan/20 active:scale-98 disabled:opacity-50"
                 >
                   {isMigrating ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      Importing...
+                      <span>Importing...</span>
                     </>
                   ) : (
                     <>
-                      Import Now
+                      <span>Import Now</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}

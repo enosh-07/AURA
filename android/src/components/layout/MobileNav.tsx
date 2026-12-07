@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { useUIStore, MainView } from '../../stores/useUIStore';
 import { Home, Search, Library } from 'lucide-react';
 
@@ -19,12 +19,16 @@ export const MobileNav: React.FC = () => {
     <nav
       style={{
         paddingBottom: 'var(--safe-area-bottom, 0px)',
-        backgroundColor: 'rgba(7, 7, 10, 0.94)',
-        borderColor: 'var(--aura-border, rgba(255, 255, 255, 0.06))',
       }}
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 backdrop-blur-2xl border-t select-none transition-all"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pb-1 pointer-events-none select-none transition-all"
     >
-      <div className="flex items-center justify-around h-14 px-4 max-w-md mx-auto">
+      <div
+        style={{
+          backgroundColor: 'rgba(10, 12, 18, 0.85)',
+          borderColor: 'rgba(255, 255, 255, 0.1)',
+        }}
+        className="pointer-events-auto flex items-center justify-around h-14 px-3 max-w-md mx-auto rounded-2xl backdrop-blur-2xl border shadow-[0_14px_40px_rgba(0,0,0,0.85)]"
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive =

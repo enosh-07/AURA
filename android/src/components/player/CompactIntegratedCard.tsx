@@ -3,6 +3,8 @@ import { Heart, MoreHorizontal, Disc, ChevronDown, Sparkles } from 'lucide-react
 import { Track } from '../../types/audio';
 import { generateAuraPlaceholder } from '../../utils/artworkHelper';
 import { useAudioStore } from '../../stores/useAudioStore';
+import { useTrackPresentation } from '../../hooks/useTrackPresentation';
+import { haptic } from '../../services/hapticService';
 
 interface CompactIntegratedCardProps {
   currentTrack: Track;
@@ -14,6 +16,7 @@ interface CompactIntegratedCardProps {
   onOpenMoreMenu: () => void;
   onOpenArtistView: (artistToken: string) => void;
   onScrollToLyrics: () => void;
+  onOpenQualityPanel?: () => void;
 }
 
 export const CompactIntegratedCard: React.FC<CompactIntegratedCardProps> = ({
@@ -26,19 +29,19 @@ export const CompactIntegratedCard: React.FC<CompactIntegratedCardProps> = ({
   onOpenMoreMenu,
   onOpenArtistView,
   onScrollToLyrics,
+  onOpenQualityPanel,
 }) => {
   const [isImageLoaded, setIsImageLoaded] = useState(false);
   const currentTime = useAudioStore((state) => state.currentTime);
   const lyricsState = useAudioStore((state) => state.lyricsState);
+  const { qualityBadgeLabel, artistToken } = useTrackPresentation();
 
   useEffect(() => {
     setIsImageLoaded(false);
   }, [currentTrack.id, currentTrack.artwork]);
 
   const handleArtistClick = () => {
-    const artistToken =
-      currentTrack.artistId ||
-      `artist_${encodeURIComponent(currentTrack.artist)}__${encodeURIComponent(currentTrack.artist)}`;
+    haptic.selection();
     onOpenArtistView(artistToken);
   };
 
@@ -122,13 +125,25 @@ export const CompactIntegratedCard: React.FC<CompactIntegratedCardProps> = ({
           </div>
 
           <div className="flex items-center justify-between pt-2">
-            <span className="px-2 py-0.5 rounded text-[9px] font-bold tracking-wider font-mono bg-white/10 text-white/70 uppercase">
-              {currentTrack.codec || 'AURA MASTER'}
-            </span>
+            <button
+              onClick={() => {
+                haptic.selection();
+                onOpenQualityPanel?.();
+              }}
+              className="flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-aura-cyan/15 hover:bg-aura-cyan/25 border border-aura-cyan/30 text-aura-cyan text-[9px] font-bold tracking-wider font-mono uppercase transition-all active:scale-95 shadow-sm"
+              title="Tap to change Audio Quality & AAC Profiles"
+              aria-label="Audio Quality Settings"
+            >
+              <Sparkles className="w-2.5 h-2.5" />
+              <span>{qualityBadgeLabel}</span>
+            </button>
 
             <div className="flex items-center gap-1">
               <button
-                onClick={() => onToggleLike(currentTrack)}
+                onClick={() => {
+                  haptic.impactLight();
+                  onToggleLike(currentTrack);
+                }}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white active:scale-125 transition-transform"
                 title={isLiked ? 'Remove from Liked' : 'Like'}
                 aria-label="Favorite"
@@ -143,7 +158,10 @@ export const CompactIntegratedCard: React.FC<CompactIntegratedCardProps> = ({
               </button>
 
               <button
-                onClick={onOpenMoreMenu}
+                onClick={() => {
+                  haptic.selection();
+                  onOpenMoreMenu();
+                }}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white active:scale-90 transition-transform"
                 title="More Options"
                 aria-label="More options"

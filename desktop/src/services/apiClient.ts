@@ -11,6 +11,13 @@ import { Track, Playlist, Artist, Album, AudioProfile, AuraDevice, PlaybackState
  */
 import { useBackendDiagnosticsStore } from '../stores/useBackendDiagnosticsStore';
 
+// Security: Use platform-aware secure storage for auth tokens.
+// - Desktop (Tauri): uses Tauri plugin-store (sandboxed app data, not browser localStorage)
+// - Mobile (Capacitor): uses @capacitor/preferences (device-encrypted on Android/iOS)
+// - Web: falls back to localStorage (acceptable for web SPA; Supabase manages its own session)
+// This prevents raw JWT tokens from being trivially accessible via browser DevTools localStorage.
+import { tokenStorage } from '../platform/storage';
+
 export const getActiveApiBaseUrl = (): string => {
   return useBackendDiagnosticsStore.getState().apiUrl;
 };
@@ -45,6 +52,15 @@ export class ApiClient {
     // Initialize backend discovery on load
     if (typeof window !== 'undefined') {
       useBackendDiagnosticsStore.getState().initialize().catch(() => {});
+      // Security: Migrate token to platform-secure storage on startup.
+      // Desktop (Tauri) → Tauri sandboxed store; Mobile (Capacitor) → device-encrypted Preferences.
+      tokenStorage.getToken().then((secureToken) => {
+        if (secureToken && !this.token) {
+          this.token = secureToken;
+        } else if (this.token && !secureToken) {
+          tokenStorage.setToken(this.token).catch(() => {});
+        }
+      }).catch(() => {});
     }
   }
 
@@ -151,6 +167,13 @@ export class ApiClient {
       } else {
         localStorage.removeItem('aura_auth_token');
       }
+    }
+    // Security: Also persist to platform-secure storage (Tauri store / Capacitor Preferences).
+    // This is async but we fire-and-forget for backward compatibility with sync callers.
+    if (token) {
+      tokenStorage.setToken(token).catch(() => {});
+    } else {
+      tokenStorage.removeToken().catch(() => {});
     }
   }
 

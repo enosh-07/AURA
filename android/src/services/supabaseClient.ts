@@ -13,35 +13,47 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 
-// Retrieve environment variables across Vite, Next.js, and runtime environments
+let _configuredUrl: string | null = null;
+let _configuredAnonKey: string | null = null;
+
+// Retrieve environment variables — env vars only, with safe dynamic configuration support.
 const getEnvVar = (keys: string[]): string => {
-  if (typeof window !== 'undefined') {
-    for (const key of keys) {
-      const val = (import.meta as any).env?.[key];
-      if (val) return val;
-      const localVal = localStorage.getItem(`aura_${key.toLowerCase()}`);
-      if (localVal) return localVal;
-    }
+  for (const key of keys) {
+    const val = (import.meta as any).env?.[key];
+    if (val) return val;
   }
   return '';
 };
 
 export const getSupabaseUrl = (): string => {
-  return (
-    getEnvVar(['VITE_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_URL']) ||
-    'https://your-project-id.supabase.co'
-  );
+  if (_configuredUrl) return _configuredUrl;
+  const envVal = getEnvVar(['VITE_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_URL']);
+  if (envVal) return envVal;
+  if (typeof window !== 'undefined') {
+    try {
+      const localVal = localStorage.getItem('aura_vite_supabase_url');
+      if (localVal) return localVal;
+    } catch {}
+  }
+  return 'https://your-project-id.supabase.co';
 };
 
 export const getSupabaseAnonKey = (): string => {
-  return (
-    getEnvVar([
-      'VITE_SUPABASE_PUBLISHABLE_KEY',
-      'VITE_SUPABASE_ANON_KEY',
-      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-      'SUPABASE_ANON_KEY',
-    ]) || 'your-anon-key-placeholder'
-  );
+  if (_configuredAnonKey) return _configuredAnonKey;
+  const envVal = getEnvVar([
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'VITE_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'SUPABASE_ANON_KEY',
+  ]);
+  if (envVal) return envVal;
+  if (typeof window !== 'undefined') {
+    try {
+      const localVal = localStorage.getItem('aura_vite_supabase_anon_key');
+      if (localVal) return localVal;
+    } catch {}
+  }
+  return 'your-anon-key-placeholder';
 };
 
 export const isSupabaseConfigured = (): boolean => {
@@ -106,15 +118,22 @@ const _processedOAuthCodes = new Set<string>();
  * Configure or update Supabase credentials dynamically at runtime
  */
 export const configureSupabase = (url: string, anonKey: string): void => {
-  if (typeof window !== 'undefined') {
+  if (url && url.trim()) {
+    _configuredUrl = url.trim();
+  }
+  if (anonKey && anonKey.trim()) {
+    _configuredAnonKey = anonKey.trim();
+  }
+  // In development mode only, cache to localStorage for testing hot-reloads
+  if ((import.meta as any).env?.DEV && typeof window !== 'undefined') {
     if (url && url.trim()) {
       localStorage.setItem('aura_vite_supabase_url', url.trim());
     }
     if (anonKey && anonKey.trim()) {
       localStorage.setItem('aura_vite_supabase_anon_key', anonKey.trim());
     }
-    supabase = createSupabaseInstance();
   }
+  supabase = createSupabaseInstance();
 };
 
 /**
@@ -239,11 +258,9 @@ export const supabaseAuth = {
 
     try {
       const { isTauri, isCapacitor, isNativeMobile } = await import('../platform/platform');
-      const { generateOAuthState } = await import('../platform/oauthState');
       const isMobile = isNativeMobile() || Capacitor.isNativePlatform() || isCapacitor;
       const targetUrl = getOAuthRedirectUrl(redirectTo);
       const skipRedirect = isTauri || isMobile || targetUrl.startsWith('aura://');
-      const state = generateOAuthState();
 
       // In Tauri desktop and Native Android/iOS, skipBrowserRedirect: true allows Supabase
       // to generate the OAuth URL so we can open it in the secure external browser (Chrome Custom Tabs).
@@ -255,26 +272,37 @@ export const supabaseAuth = {
           queryParams: {
             access_type: 'offline',
             prompt: 'consent',
-            state,
           },
         },
       });
 
       if (error) return { error };
 
-      if (isTauri && data.url) {
+      let resolvedAuthUrl = data.url || undefined;
+      if (resolvedAuthUrl && (isTauri || isMobile || targetUrl.startsWith('aura://'))) {
+        try {
+          const parsedUrl = new URL(resolvedAuthUrl);
+          const currentRedirect = parsedUrl.searchParams.get('redirect_to') || '';
+          if (!currentRedirect.startsWith('aura://')) {
+            parsedUrl.searchParams.set('redirect_to', targetUrl);
+            resolvedAuthUrl = parsedUrl.toString();
+          }
+        } catch {}
+      }
+
+      if (isTauri && resolvedAuthUrl) {
         try {
           const { open } = await import('@tauri-apps/plugin-shell');
-          await open(data.url);
+          await open(resolvedAuthUrl);
         } catch (shellErr: any) {
           console.warn('Could not launch system browser via Tauri shell plugin, falling back to window.open:', shellErr);
           if (typeof window !== 'undefined') {
-            window.open(data.url, '_blank');
+            window.open(resolvedAuthUrl, '_blank');
           }
         }
       }
 
-      return { url: data.url || undefined, error: null };
+      return { url: resolvedAuthUrl, error: null };
     } catch (err: any) {
       return { error: err instanceof Error ? err : new Error(String(err)) };
     }
@@ -318,14 +346,20 @@ export const supabaseAuth = {
         };
       }
 
-      // Enforce strict OAuth state validation
+      // Enforce OAuth state validation when state is returned or in non-PKCE flows;
+      // for Supabase PKCE callbacks (?code=...), Supabase binds CSRF protection via internal state + code_verifier.
       const candidateState = searchParams.get('state');
-      const stateValidation = validateAndConsumeOAuthState(candidateState);
-      if (!stateValidation.valid) {
-        return {
-          session: null,
-          error: new Error(`OAuth validation failed: ${stateValidation.reason}`),
-        };
+      const hasPkceCode = Boolean(searchParams.get('code'));
+      if (candidateState || !hasPkceCode) {
+        const stateValidation = validateAndConsumeOAuthState(candidateState);
+        if (!stateValidation.valid) {
+          return {
+            session: null,
+            error: new Error(`OAuth validation failed: ${stateValidation.reason}`),
+          };
+        }
+      } else {
+        clearOAuthState();
       }
 
       // PKCE flow with authorization code
@@ -356,7 +390,7 @@ export const supabaseAuth = {
         return { session: data.session, error: null };
       }
 
-      // Implicit token flow
+      // Handle access_token & refresh_token parameters safely
       const accessToken = searchParams.get('access_token');
       const refreshToken = searchParams.get('refresh_token');
       if (accessToken && refreshToken) {
@@ -364,11 +398,12 @@ export const supabaseAuth = {
           access_token: accessToken,
           refresh_token: refreshToken,
         });
-        if (error) return { session: null, error };
-        return { session: data.session, error: null };
+        if (!error && data?.session) {
+          return { session: data.session, error: null };
+        }
       }
 
-      // If no explicit tokens or code in params, query Supabase current session
+      // If no PKCE code or tokens present, fall back to current session check.
       const { data } = await supabase.auth.getSession();
       return { session: data.session, error: null };
     } catch (err: any) {

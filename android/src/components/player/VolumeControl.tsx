@@ -13,6 +13,7 @@ export const VolumeControl: React.FC<{ compact?: boolean; fullWidth?: boolean; c
   const toggleMute = useAudioStore((state) => state.toggleMute);
 
   const effectiveVol = isMuted ? 0 : volume;
+  const volPercent = Math.round(effectiveVol * 100);
 
   const Icon = effectiveVol === 0 ? VolumeX : effectiveVol < 0.5 ? Volume1 : Volume2;
 
@@ -21,12 +22,12 @@ export const VolumeControl: React.FC<{ compact?: boolean; fullWidth?: boolean; c
       <button
         onClick={toggleMute}
         title={isMuted ? 'Unmute' : 'Mute'}
-        className="p-1.5 rounded-lg text-aura-muted hover:text-white hover:bg-white/10 transition-colors shrink-0"
+        className="p-1.5 rounded-lg text-aura-muted hover:text-white hover:bg-white/10 active:scale-95 transition-all shrink-0"
       >
         <Icon className="w-4 h-4" />
       </button>
 
-      <div className={`flex items-center ${fullWidth ? 'flex-1' : compact ? 'w-20' : 'w-24'}`}>
+      <div className={`relative flex items-center ${fullWidth ? 'flex-1' : compact ? 'w-20' : 'w-24'}`}>
         <input
           type="range"
           min={0}
@@ -34,11 +35,15 @@ export const VolumeControl: React.FC<{ compact?: boolean; fullWidth?: boolean; c
           step={0.01}
           value={effectiveVol}
           onChange={(e) => setVolume(parseFloat(e.target.value))}
-          className="w-full h-1.5 bg-white/15 rounded-lg appearance-none cursor-pointer accent-[#f3c5a6]"
+          style={{
+            background: `linear-gradient(to right, var(--aura-accent, #00e5ff) 0%, var(--aura-accent, #00e5ff) ${volPercent}%, rgba(255,255,255,0.14) ${volPercent}%, rgba(255,255,255,0.14) 100%)`,
+          }}
+          className="w-full h-1.5 rounded-lg appearance-none cursor-pointer accent-[var(--aura-accent,#00e5ff)]"
+          aria-label="Playback Volume"
         />
       </div>
-      <span className="text-[10px] font-mono text-[#8f867e] w-8 text-right shrink-0">
-        {Math.round(effectiveVol * 100)}%
+      <span className="text-[10px] font-mono tabular-nums text-slate-400 w-9 text-right shrink-0">
+        {volPercent}%
       </span>
     </div>
   );

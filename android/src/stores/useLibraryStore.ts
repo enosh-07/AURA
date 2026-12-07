@@ -151,15 +151,23 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
 
   resetToGuestLibrary: async () => {
     try {
-      const [guestLikes, guestLikedTracks, guestPlaylists] = await Promise.all([
+      const [guestLikes, guestLikedTracks, guestPlaylists, sqliteLikes, sqliteLikedTracks] = await Promise.all([
         idbService.getGuestLikedSongIds(),
         idbService.getGuestLikedTracks(),
         idbService.getGuestPlaylists(),
+        apiClient.getLikedTrackIds().catch(() => []),
+        apiClient.getLikedTracks().catch(() => []),
       ]);
 
+      const combinedIds = Array.from(new Set([...(sqliteLikes || []), ...(guestLikes || [])]));
+      const trackMap = new Map<string, Track>();
+      for (const t of (guestLikedTracks || [])) trackMap.set(t.id, t);
+      for (const t of (sqliteLikedTracks || [])) trackMap.set(t.id, t);
+      const combinedTracks = Array.from(trackMap.values());
+
       set({
-        likedSongIds: guestLikes || [],
-        likedTracks: guestLikedTracks || [],
+        likedSongIds: combinedIds,
+        likedTracks: combinedTracks,
         playlists: guestPlaylists || [],
       });
     } catch (err) {
@@ -172,39 +180,46 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     set({ isLoading: true });
     try {
       const isAuth = useAuthStore.getState().isAuthenticated;
-      const [savedLocal, guestLikes, guestLikedTracks, guestPlaylists, apiTracks, onlineTrending] = await Promise.all([
+      const [savedLocal, guestLikes, guestLikedTracks, guestPlaylists, apiTracks, onlineTrending, nativeLikes, nativeLikedTracks] = await Promise.all([
         idbService.getLocalTracks(),
         idbService.getGuestLikedSongIds(),
         idbService.getGuestLikedTracks(),
         idbService.getGuestPlaylists(),
         apiClient.getTracks(),
         apiClient.getOnlineTrending('All', 30),
+        apiClient.getLikedTrackIds().catch(() => []),
+        apiClient.getLikedTracks().catch(() => []),
       ]);
 
       let userPlaylists = guestPlaylists || [];
-      let userLikes = guestLikes || [];
-      let userLikedTracks = guestLikedTracks || [];
+      // Bulletproof merge: native SQLite dev.db is the persistent source of truth on device
+      let userLikes = Array.from(new Set([...(nativeLikes || []), ...(guestLikes || [])]));
+      const trackMap = new Map<string, Track>();
+      for (const t of (guestLikedTracks || [])) trackMap.set(t.id, t);
+      for (const t of (nativeLikedTracks || [])) trackMap.set(t.id, t);
+      let userLikedTracks = Array.from(trackMap.values());
 
       if (isAuth) {
         try {
           const user = useAuthStore.getState().user;
-          const [serverPlaylists, serverLikes, serverLikedTracks, sbLikes] = await Promise.all([
+          const [serverPlaylists, sbLikes] = await Promise.all([
             apiClient.getPlaylists(),
-            apiClient.getLikedTrackIds(),
-            apiClient.getLikedTracks(),
             user?.id ? supabaseLikesService.getLikedTrackIds(user.id) : Promise.resolve([]),
           ]);
           if (serverPlaylists && Array.isArray(serverPlaylists)) userPlaylists = serverPlaylists;
-          const mergedLikes = Array.from(new Set([...(serverLikes || []), ...(sbLikes || [])]));
+          const mergedLikes = Array.from(new Set([...userLikes, ...(sbLikes || [])]));
           if (mergedLikes.length > 0) userLikes = mergedLikes;
-
-          const trackMap = new Map<string, Track>();
-          for (const t of userLikedTracks) trackMap.set(t.id, t);
-          for (const t of (serverLikedTracks || [])) trackMap.set(t.id, t);
-          userLikedTracks = Array.from(trackMap.values());
         } catch (e) {
           console.warn('Could not load user data during initial load:', e);
         }
+      }
+
+      // Re-seed IDB from SQLite in case app was updated or cache was cleared
+      if (userLikes.length > 0) {
+        idbService.saveGuestLikedSongIds(userLikes).catch(() => {});
+      }
+      if (userLikedTracks.length > 0) {
+        idbService.saveGuestLikedTracks(userLikedTracks).catch(() => {});
       }
 
       const localList = (savedLocal || []).filter((t) => t && t.id && !t.id.startsWith('track-sample-'));
@@ -365,7 +380,8 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       allTracks: updatedAllTracks,
     });
 
-    // Always persist to local IndexedDB so likes survive restarts and work 100% offline
+    // Keep IndexedDB synced in parallel for instant client reads
+    const isAuth = useAuthStore.getState().isAuthenticated;
     await Promise.all([
       idbService.saveGuestLikedSongIds(updatedIds),
       idbService.saveGuestLikedTracks(updatedTracks),
@@ -378,45 +394,48 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       listeningEventService.onTrackLike(trackEntity, !isAlreadyLiked);
     }
 
-    const isAuth = useAuthStore.getState().isAuthenticated;
-    if (isAuth) {
-      set({ isSaving: true });
-      const user = useAuthStore.getState().user;
-      const trackPayload = trackEntity
-        ? {
-            title: trackEntity.title,
-            artist: trackEntity.artist,
-            album: trackEntity.album,
-            artwork: trackEntity.artwork || trackEntity.artworkUrl,
-            artworkUrl: trackEntity.artworkUrl || trackEntity.artwork,
-            streamUrl: trackEntity.streamUrl || trackEntity.audioUrl,
-            audioUrl: trackEntity.audioUrl || trackEntity.streamUrl,
-            duration: trackEntity.duration,
-            genre: trackEntity.genre,
-            isOnline: trackEntity.isOnline,
-          }
-        : undefined;
+    // Dual-write: Always persist to native SQLite dev.db via apiClient (works for both guests and authenticated accounts)
+    set({ isSaving: true });
+    const user = useAuthStore.getState().user;
+    const trackPayload = trackEntity
+      ? {
+          id: trackEntity.id,
+          title: trackEntity.title,
+          artist: trackEntity.artist,
+          album: trackEntity.album,
+          artwork: trackEntity.artwork || trackEntity.artworkUrl,
+          artworkUrl: trackEntity.artworkUrl || trackEntity.artwork,
+          streamUrl: trackEntity.streamUrl || trackEntity.audioUrl,
+          audioUrl: trackEntity.audioUrl || trackEntity.streamUrl,
+          duration: trackEntity.duration,
+          genre: trackEntity.genre,
+          codec: trackEntity.codec,
+          bitrate: trackEntity.bitrate,
+          isOnline: trackEntity.isOnline,
+          isLossless: trackEntity.isLossless,
+          qualityTier: trackEntity.qualityTier,
+        }
+      : undefined;
 
-      try {
-        const ok = await apiClient.toggleLike(trackId, !isAlreadyLiked, trackPayload);
-        if (user?.id) {
-          await supabaseLikesService.syncLike(user.id, trackId, !isAlreadyLiked);
-        }
-        if (!ok) {
-          throw new Error('Server rejected like update');
-        }
-      } catch (err) {
-        console.warn('Network sync failed, queuing offline mutation (preserving local like):', err);
-        // Queue for background retry without undoing the user's local action!
-        await idbService.addPendingLikeMutation({
-          trackId,
-          liked: !isAlreadyLiked,
-          trackMeta: trackPayload,
-          timestamp: Date.now(),
-        });
-      } finally {
-        set({ isSaving: false });
+    try {
+      const ok = await apiClient.toggleLike(trackId, !isAlreadyLiked, trackPayload);
+      if (isAuth && user?.id) {
+        await supabaseLikesService.syncLike(user.id, trackId, !isAlreadyLiked).catch(console.warn);
       }
+      if (!ok) {
+        throw new Error('Server rejected like update');
+      }
+    } catch (err) {
+      console.warn('Network sync failed, queuing offline mutation (preserving local like):', err);
+      // Queue for background retry without undoing the user's local action!
+      await idbService.addPendingLikeMutation({
+        trackId,
+        liked: !isAlreadyLiked,
+        trackMeta: trackPayload,
+        timestamp: Date.now(),
+      });
+    } finally {
+      set({ isSaving: false });
     }
   },
 
@@ -462,29 +481,50 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         coverUrl ||
         'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&auto=format&fit=crop&q=80',
       isCustom: true,
+      tracks: initialTracks,
     };
 
-    if (isAuth) {
-      try {
-        set({ isSaving: true });
-        const serverPlaylist = await apiClient.createPlaylist({ title, description, trackIds });
-        if (serverPlaylist && serverPlaylist.id) {
-          newPlaylist = {
-            ...newPlaylist,
-            id: serverPlaylist.id,
-          };
-        }
-        realtimeSync.broadcast('PLAYLIST_MUTATION', { action: 'create', playlistId: newPlaylist.id });
-      } catch (err) {
-        console.warn('Failed to persist playlist to server:', err);
-      } finally {
-        set({ isSaving: false });
+    try {
+      set({ isSaving: true });
+      const serverPlaylist = await apiClient.createPlaylist({
+        title,
+        description,
+        trackIds,
+        coverUrl: newPlaylist.coverUrl,
+        tracks: initialTracks,
+      });
+      if (serverPlaylist && serverPlaylist.id) {
+        newPlaylist = {
+          ...newPlaylist,
+          id: serverPlaylist.id,
+          tracks: initialTracks && initialTracks.length > 0 ? initialTracks : newPlaylist.tracks,
+        };
       }
+      if (isAuth) {
+        realtimeSync.broadcast('PLAYLIST_MUTATION', { action: 'create', playlistId: newPlaylist.id });
+      }
+    } catch (err) {
+      console.warn('Failed to persist playlist to server/SQLite:', err);
+    } finally {
+      set({ isSaving: false });
     }
 
-    const { playlists } = get();
+    const { playlists, allTracks } = get();
     const updated = [newPlaylist, ...playlists];
-    set({ playlists: updated });
+
+    // Merge initialTracks into allTracks if provided
+    let updatedAllTracks = allTracks;
+    if (initialTracks && initialTracks.length > 0) {
+      const existingMap = new Map(allTracks.map((t) => [t.id, t]));
+      for (const t of initialTracks) {
+        if (!existingMap.has(t.id)) {
+          existingMap.set(t.id, t);
+        }
+      }
+      updatedAllTracks = Array.from(existingMap.values());
+    }
+
+    set({ playlists: updated, allTracks: updatedAllTracks });
 
     if (!isAuth) {
       await idbService.saveGuestPlaylists(updated);

@@ -1,4 +1,4 @@
-﻿import { extractArtworkPalette, ArtworkPalette } from '../utils/paletteExtractor';
+import { extractArtworkPalette, ArtworkPalette } from '../utils/paletteExtractor';
 import { useSettingsStore, AppearancePreferences } from '../stores/useSettingsStore';
 import { useAudioStore } from '../stores/useAudioStore';
 import { useUIStore } from '../stores/useUIStore';
@@ -130,25 +130,39 @@ class ThemeService {
   /**
    * Applies theme colors to the document's CSS root variables.
    * Completely decoupled from playback to prevent any player teardown or audio interruption.
+   * Seamlessly honors Flagship OLED True Black mode.
    */
   public applyTheme(colors: ThemeColors): void {
-    this.currentColors = colors;
+    const appearance = useSettingsStore.getState().appearance;
+    const isOled = appearance?.oledMode;
+
+    const finalColors: ThemeColors = isOled
+      ? {
+          ...colors,
+          bg: '#000000',
+          surface: '#050507',
+          surfaceElevated: '#0c0d12',
+          border: 'rgba(255, 255, 255, 0.08)',
+        }
+      : colors;
+
+    this.currentColors = finalColors;
     if (typeof document === 'undefined') return;
 
     const root = document.documentElement;
-    root.style.setProperty('--aura-bg', colors.bg);
-    root.style.setProperty('--aura-surface', colors.surface);
-    root.style.setProperty('--aura-surface-elevated', colors.surfaceElevated);
-    root.style.setProperty('--aura-border', colors.border);
-    root.style.setProperty('--aura-accent', colors.accent);
-    root.style.setProperty('--aura-accent-secondary', colors.accentSecondary);
-    root.style.setProperty('--aura-accent-glow', colors.accentGlow);
-    root.style.setProperty('--aura-accent-rgb', `${colors.accentRgb[0]}, ${colors.accentRgb[1]}, ${colors.accentRgb[2]}`);
+    root.style.setProperty('--aura-bg', finalColors.bg);
+    root.style.setProperty('--aura-surface', finalColors.surface);
+    root.style.setProperty('--aura-surface-elevated', finalColors.surfaceElevated);
+    root.style.setProperty('--aura-border', finalColors.border);
+    root.style.setProperty('--aura-accent', finalColors.accent);
+    root.style.setProperty('--aura-accent-secondary', finalColors.accentSecondary);
+    root.style.setProperty('--aura-accent-glow', finalColors.accentGlow);
+    root.style.setProperty('--aura-accent-rgb', `${finalColors.accentRgb[0]}, ${finalColors.accentRgb[1]}, ${finalColors.accentRgb[2]}`);
 
-    document.body.style.backgroundColor = colors.bg;
+    document.body.style.backgroundColor = finalColors.bg;
 
     // Sync accent color with UI store for components reading accentColor
-    useUIStore.getState().setAccentColor(colors.accent);
+    useUIStore.getState().setAccentColor(finalColors.accent);
   }
 
   /**
@@ -255,7 +269,8 @@ class ThemeService {
       if (
         state.appearance.themeMode !== prevState.appearance.themeMode ||
         state.appearance.activePreset !== prevState.appearance.activePreset ||
-        state.appearance.liveVisualEffects !== prevState.appearance.liveVisualEffects
+        state.appearance.liveVisualEffects !== prevState.appearance.liveVisualEffects ||
+        state.appearance.oledMode !== prevState.appearance.oledMode
       ) {
         this.updateTheme().catch(() => {});
       }

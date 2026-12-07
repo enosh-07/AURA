@@ -1,200 +1,247 @@
 import React, { useState } from 'react';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
-import { useUIStore, MainView } from '../../../stores/useUIStore';
 import {
-  Sliders,
   Monitor,
   Globe,
   Bell,
+  Play,
   RotateCcw,
   Check,
-  Play,
-  ShieldAlert,
+  Compass,
+  Library,
+  Music2,
+  Search,
   Sparkles,
-  ToggleLeft,
-  ToggleRight,
 } from 'lucide-react';
-import { featureFlags, FEATURE_FLAG_REGISTRY, FeatureFlagKey } from '../../../services/featureFlags.service';
 
 export const GeneralSection: React.FC = () => {
   const general = useSettingsStore((state) => state.general);
   const updateGeneral = useSettingsStore((state) => state.updateGeneral);
-  const resetAllSettings = useSettingsStore((state) => state.resetAllSettings);
 
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
-  const [flags, setFlags] = useState(() => featureFlags.getAllFlags());
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const handleToggleFlag = (key: FeatureFlagKey) => {
-    const updated = featureFlags.toggle(key);
-    setFlags({ ...featureFlags.getAllFlags() });
-    setResetMessage(`${FEATURE_FLAG_REGISTRY[key].name}: ${updated ? 'Enabled' : 'Disabled'}`);
-    setTimeout(() => setResetMessage(null), 2500);
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 2500);
   };
 
   const languages = ['All', 'English', 'Tamil', 'Hindi', 'Telugu', 'Punjabi', 'Malayalam'];
 
-  const landingViews: { id: 'home' | 'library' | 'studio' | 'search'; label: string; desc: string }[] = [
-    { id: 'home', label: 'Home Feed', desc: 'Trending music, quick mixes, and recommended tracks' },
-    { id: 'library', label: 'Your Library', desc: 'Saved playlists, liked songs, and curated mixes' },
-    { id: 'studio', label: 'FLAC & Opus Studio', desc: 'Local music imports, lossless audio management' },
-    { id: 'search', label: 'Search & Explore', desc: 'Search bar and mood categorization' },
+  const landingViews: {
+    id: 'home' | 'library' | 'studio' | 'search';
+    label: string;
+    desc: string;
+    icon: any;
+  }[] = [
+    {
+      id: 'home',
+      label: 'Home Feed',
+      desc: 'Trending charts, personalized daily mixes, and recommendations',
+      icon: Compass,
+    },
+    {
+      id: 'library',
+      label: 'Your Library',
+      desc: 'Saved playlists, favorite tracks, and downloaded albums',
+      icon: Library,
+    },
+    {
+      id: 'studio',
+      label: 'Audio Studio',
+      desc: 'Local file imports, FLAC & Opus studio library management',
+      icon: Music2,
+    },
+    {
+      id: 'search',
+      label: 'Search & Explore',
+      desc: 'Instant search bar, mood discovery, and catalog exploration',
+      icon: Search,
+    },
   ];
 
-  const handleReset = () => {
-    resetAllSettings();
-    setShowResetConfirm(false);
-    setResetMessage('All settings reset to default reference');
-    setTimeout(() => setResetMessage(null), 3000);
-  };
-
   return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <div>
-        <h3 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
+    <div className="flex flex-col gap-8 max-w-4xl">
+      {/* Category Header */}
+      <div className="flex flex-col gap-1 pb-2 border-b border-white/5">
+        <h3 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
           General Preferences
         </h3>
-        <p className="text-xs text-zinc-400 font-mono mt-0.5">
-          Startup views, playback resumption, notifications, and language settings
+        <p className="text-xs text-zinc-400">
+          Configure default startup destination, playback automation, and music discovery language
         </p>
       </div>
 
-      {resetMessage && (
-        <div className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono flex items-center gap-2 animate-in fade-in">
+      {toastMessage && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono flex items-center gap-2 animate-in fade-in">
           <Check className="w-4 h-4" />
-          <span>{resetMessage}</span>
+          <span>{toastMessage}</span>
         </div>
       )}
 
       {/* Group 1: Startup & Default Landing Screen */}
-      <div className="bg-[#101012] border border-white/5 rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
-          <Monitor className="w-4 h-4 text-aura-cyan" />
-          <span>Startup Screen</span>
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+            <Monitor className="w-4 h-4 text-aura-cyan" />
+            <span>Default Startup Screen</span>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Select which screen AURA opens immediately when the application launches.
+          </p>
         </div>
-        <p className="text-xs text-zinc-400">
-          Choose which screen AURA opens when launching the desktop app.
-        </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           {landingViews.map((view) => {
             const isSelected = general.defaultLandingView === view.id;
+            const Icon = view.icon;
             return (
               <div
                 key={view.id}
-                onClick={() => updateGeneral({ defaultLandingView: view.id })}
-                className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col gap-1 ${
+                onClick={() => {
+                  updateGeneral({ defaultLandingView: view.id });
+                  showToast(`Default startup screen set to ${view.label}`);
+                }}
+                className={`p-4 rounded-2xl border cursor-pointer transition-all flex items-start gap-3.5 ${
                   isSelected
-                    ? 'bg-aura-cyan/10 border-aura-cyan/40 shadow-glow-cyan/10'
-                    : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.05]'
+                    ? 'bg-aura-cyan/10 border-aura-cyan/40 shadow-glow-cyan/10 ring-1 ring-aura-cyan/20'
+                    : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.05] hover:border-white/10'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className={`text-xs font-bold font-mono ${isSelected ? 'text-aura-cyan' : 'text-zinc-200'}`}>
-                    {view.label}
-                  </span>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-aura-cyan" />}
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                    isSelected ? 'bg-aura-cyan/20 text-aura-cyan' : 'bg-white/5 text-zinc-400'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
                 </div>
-                <span className="text-[11px] text-zinc-500 leading-tight">{view.desc}</span>
+                <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between">
+                    <span className={`text-xs font-bold font-mono ${isSelected ? 'text-aura-cyan' : 'text-zinc-200'}`}>
+                      {view.label}
+                    </span>
+                    {isSelected && <Check className="w-4 h-4 text-aura-cyan" />}
+                  </div>
+                  <span className="text-[11px] text-zinc-400 leading-snug">{view.desc}</span>
+                </div>
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* Group 2: Playback Behavior */}
-      <div className="bg-[#101012] border border-white/5 rounded-2xl p-4 flex flex-col gap-4">
-        <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
-          <Play className="w-4 h-4 text-aura-emerald" />
-          <span>Playback Automation</span>
+      {/* Group 2: Playback Automation */}
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-5 shadow-lg backdrop-blur-md">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+            <Play className="w-4 h-4 text-emerald-400" />
+            <span>Playback Automation & Continuation</span>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Automate continuous music flow and playback resumption between listening sessions.
+          </p>
         </div>
 
-        {/* Continuous Autoplay & Smart Recommendations Toggle */}
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-white">Continuous Autoplay & Smart Continuation</span>
-            <span className="text-[11px] text-zinc-400">
-              Automatically keep the music playing with harmonically matched tracks from the current artist and catalog when an album or queue ends
-            </span>
-          </div>
-          <button
-            onClick={() => {
-              const nextVal = general.autoplay === undefined ? false : !general.autoplay;
-              updateGeneral({ autoplay: nextVal });
-              import('../../../stores/useAudioStore').then(({ useAudioStore }) => {
-                useAudioStore.getState().setAutoplay(nextVal);
-              }).catch(() => {});
-            }}
-            className={`w-11 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
-              general.autoplay !== false ? 'bg-aura-cyan' : 'bg-zinc-800'
-            }`}
-          >
-            <div
-              className={`w-5 h-5 rounded-full bg-black transition-transform ${
-                general.autoplay !== false ? 'translate-x-5' : 'translate-x-0'
+        <div className="flex flex-col gap-4 pt-1">
+          {/* Continuous Autoplay */}
+          <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-white/[0.02] border border-white/5 hover:border-white/10 transition-colors">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold text-white flex items-center gap-2">
+                <span>Continuous Autoplay</span>
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  SMART QUEUE
+                </span>
+              </span>
+              <span className="text-[11px] text-zinc-400 max-w-lg leading-relaxed">
+                When an album or playlist completes, automatically keep the music playing with harmonically matched tracks from the catalog.
+              </span>
+            </div>
+            <button
+              onClick={() => {
+                const nextVal = general.autoplay === undefined ? false : !general.autoplay;
+                updateGeneral({ autoplay: nextVal });
+                import('../../../stores/useAudioStore').then(({ useAudioStore }) => {
+                  useAudioStore.getState().setAutoplay(nextVal);
+                }).catch(() => {});
+                showToast(`Autoplay ${nextVal ? 'enabled' : 'disabled'}`);
+              }}
+              className={`w-12 h-6.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                general.autoplay !== false ? 'bg-aura-cyan' : 'bg-zinc-800'
               }`}
-            />
-          </button>
-        </div>
+            >
+              <div
+                className={`w-5.5 h-5.5 rounded-full bg-black transition-transform shadow-md ${
+                  general.autoplay !== false ? 'translate-x-5.5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
 
-        {/* Auto Resume Toggle */}
-        <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/5">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-white">Auto-Resume Playback on Launch</span>
-            <span className="text-[11px] text-zinc-400">
-              Automatically resume the last active track at its saved timestamp when opening AURA
-            </span>
-          </div>
-          <button
-            onClick={() => updateGeneral({ autoResumePlayback: !general.autoResumePlayback })}
-            className={`w-11 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
-              general.autoResumePlayback ? 'bg-aura-cyan' : 'bg-zinc-800'
-            }`}
-          >
-            <div
-              className={`w-5 h-5 rounded-full bg-black transition-transform ${
-                general.autoResumePlayback ? 'translate-x-5' : 'translate-x-0'
+          {/* Auto Resume */}
+          <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-white/[0.02] border border-white/5 hover:border-white/10 transition-colors">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold text-white">Auto-Resume Playback on Launch</span>
+              <span className="text-[11px] text-zinc-400 max-w-lg leading-relaxed">
+                Remember your exact playing track and timestamp so you can pick up right where you left off when reopening AURA.
+              </span>
+            </div>
+            <button
+              onClick={() => {
+                updateGeneral({ autoResumePlayback: !general.autoResumePlayback });
+                showToast(`Auto-resume ${!general.autoResumePlayback ? 'enabled' : 'disabled'}`);
+              }}
+              className={`w-12 h-6.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                general.autoResumePlayback ? 'bg-aura-cyan' : 'bg-zinc-800'
               }`}
-            />
-          </button>
-        </div>
+            >
+              <div
+                className={`w-5.5 h-5.5 rounded-full bg-black transition-transform shadow-md ${
+                  general.autoResumePlayback ? 'translate-x-5.5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
 
-        {/* Notification Toast Toggle */}
-        <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/5">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-              <Bell className="w-3.5 h-3.5 text-aura-violet" />
-              <span>Desktop Notifications</span>
-            </span>
-            <span className="text-[11px] text-zinc-400">
-              Display system notifications on track changes and cloud sync events
-            </span>
-          </div>
-          <button
-            onClick={() => updateGeneral({ showNotifications: !general.showNotifications })}
-            className={`w-11 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
-              general.showNotifications ? 'bg-aura-cyan' : 'bg-zinc-800'
-            }`}
-          >
-            <div
-              className={`w-5 h-5 rounded-full bg-black transition-transform ${
-                general.showNotifications ? 'translate-x-5' : 'translate-x-0'
+          {/* Notifications */}
+          <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-white/[0.02] border border-white/5 hover:border-white/10 transition-colors">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-aura-violet" />
+                <span>Track Change Notifications</span>
+              </span>
+              <span className="text-[11px] text-zinc-400 max-w-lg leading-relaxed">
+                Display lightweight system notifications with track title, artist, and cover art when songs advance in the background.
+              </span>
+            </div>
+            <button
+              onClick={() => {
+                updateGeneral({ showNotifications: !general.showNotifications });
+                showToast(`Notifications ${!general.showNotifications ? 'enabled' : 'disabled'}`);
+              }}
+              className={`w-12 h-6.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                general.showNotifications ? 'bg-aura-cyan' : 'bg-zinc-800'
               }`}
-            />
-          </button>
+            >
+              <div
+                className={`w-5.5 h-5.5 rounded-full bg-black transition-transform shadow-md ${
+                  general.showNotifications ? 'translate-x-5.5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Group 3: Regional Language Filter */}
-      <div className="bg-[#101012] border border-white/5 rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
-          <Globe className="w-4 h-4 text-aura-cyan" />
-          <span>Catalog Language Preference</span>
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+            <Globe className="w-4 h-4 text-aura-cyan" />
+            <span>Music Discovery Language</span>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Prioritize trending releases, top charts, and curated playlists in your preferred language.
+          </p>
         </div>
-        <p className="text-xs text-zinc-400">
-          Filter online discoveries, charts, and recommendations by your preferred language.
-        </p>
 
         <div className="flex flex-wrap gap-2 pt-1">
           {languages.map((lang) => {
@@ -202,10 +249,13 @@ export const GeneralSection: React.FC = () => {
             return (
               <button
                 key={lang}
-                onClick={() => updateGeneral({ language: lang })}
-                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition-all border ${
+                onClick={() => {
+                  updateGeneral({ language: lang });
+                  showToast(`Catalog language set to ${lang}`);
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-mono font-medium transition-all border ${
                   isSelected
-                    ? 'bg-aura-cyan text-black font-bold border-aura-cyan shadow-glow-cyan/20'
+                    ? 'bg-aura-cyan text-black font-bold border-aura-cyan shadow-glow-cyan/20 scale-[1.02]'
                     : 'bg-white/[0.03] text-zinc-400 border-white/5 hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
@@ -214,103 +264,6 @@ export const GeneralSection: React.FC = () => {
             );
           })}
         </div>
-      </div>
-
-      {/* Group 3.5: AURA Core Features (12 Coordinated Features) */}
-      <div className="bg-[#101012] border border-white/5 rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
-            <Sparkles className="w-4 h-4 text-aura-cyan" />
-            <span>AURA Core Features (12 Active)</span>
-          </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-aura-cyan/15 text-aura-cyan border border-aura-cyan/30">
-            {Object.values(flags).filter(Boolean).length} / 12 Enabled
-          </span>
-        </div>
-        <p className="text-xs text-zinc-400">
-          Inspect and toggle individual system features. All 12 features are coordinated and safely decoupled.
-        </p>
-
-        <div className="flex flex-col gap-2 pt-1">
-          {Object.entries(FEATURE_FLAG_REGISTRY).map(([rawKey, meta]) => {
-            const key = rawKey as FeatureFlagKey;
-            const isEnabled = flags[key];
-            return (
-              <div
-                key={key}
-                onClick={() => handleToggleFlag(key)}
-                className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between gap-3 ${
-                  isEnabled
-                    ? 'bg-white/[0.03] border-white/10 hover:border-aura-cyan/40'
-                    : 'bg-white/[0.01] border-white/5 opacity-60'
-                }`}
-              >
-                <div className="flex flex-col min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-white">{meta.name}</span>
-                    <span className="text-[9px] uppercase font-mono px-1.5 py-0.2 rounded bg-white/5 text-zinc-400 border border-white/5">
-                      {meta.category}
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
-                    {meta.description}
-                  </span>
-                </div>
-
-                <div className="shrink-0">
-                  {isEnabled ? (
-                    <ToggleRight className="w-6 h-6 text-aura-cyan" />
-                  ) : (
-                    <ToggleLeft className="w-6 h-6 text-zinc-600" />
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Group 4: Reset Settings */}
-      <div className="bg-[#101012] border border-red-500/20 rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-red-400 uppercase tracking-wider font-mono">
-          <ShieldAlert className="w-4 h-4" />
-          <span>Reset All Preferences</span>
-        </div>
-        <p className="text-xs text-zinc-400">
-          Restore all application settings, theme accents, startup views, and visualizer settings back to their factory studio defaults. (Saved playlists and liked tracks are preserved).
-        </p>
-
-        {!showResetConfirm ? (
-          <div>
-            <button
-              onClick={() => setShowResetConfirm(true)}
-              className="px-3.5 py-1.5 rounded-xl bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20 text-xs font-mono font-semibold transition-colors flex items-center gap-2"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Preferences</span>
-            </button>
-          </div>
-        ) : (
-          <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in">
-            <span className="text-xs text-red-300 font-mono">
-              Are you sure you want to reset all preferences to default?
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleReset}
-                className="px-3 py-1 rounded-lg bg-red-500 text-black font-bold text-xs font-mono hover:bg-red-400 transition-colors"
-              >
-                Yes, Reset
-              </button>
-              <button
-                onClick={() => setShowResetConfirm(false)}
-                className="px-3 py-1 rounded-lg bg-white/10 text-zinc-300 text-xs font-mono hover:bg-white/20 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

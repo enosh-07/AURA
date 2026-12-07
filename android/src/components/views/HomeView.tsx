@@ -38,6 +38,8 @@ import {
   Check,
   Globe,
   Music2,
+  Moon,
+  Sun,
 } from 'lucide-react';
 
 export const HomeView: React.FC = () => {
@@ -77,6 +79,7 @@ export const HomeView: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedMood, setSelectedMood] = useState<string>('all');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('all');
+  const [vibeTab, setVibeTab] = useState<'mood' | 'language'>('mood');
 
   // Real-time seed track recommendations when a song is playing
   const [listeningRecommendations, setListeningRecommendations] = useState<Track[]>([]);
@@ -294,6 +297,73 @@ export const HomeView: React.FC = () => {
     }));
   }, [isDailyMixEnabled, madeForYouTracks, acrossLanguagesSection, moodMixSection, trendingTracks]);
 
+  // 7. Contextual Acoustic Mood based on real-time hour of day (Feature 6 Bento Grid)
+  const acousticMoodContext = useMemo(() => {
+    const hour = new Date().getHours();
+    if (hour >= 5 && hour < 12) {
+      return {
+        label: 'Morning Awakening',
+        subtitle: 'Acoustic calm & fresh morning momentum',
+        icon: Coffee,
+        color: 'text-amber-400',
+        bgGlow: 'rgba(251, 191, 36, 0.14)',
+        moodKey: 'calm',
+      };
+    } else if (hour >= 12 && hour < 17) {
+      return {
+        label: 'High Energy Flow',
+        subtitle: 'Dynamic beats & upbeat focus',
+        icon: Zap,
+        color: 'text-cyan-400',
+        bgGlow: 'rgba(6, 182, 212, 0.14)',
+        moodKey: 'energetic',
+      };
+    } else if (hour >= 17 && hour < 22) {
+      return {
+        label: 'Sunset Lounge',
+        subtitle: 'Atmospheric warmth & mellow grooves',
+        icon: Sun,
+        color: 'text-orange-400',
+        bgGlow: 'rgba(251, 146, 60, 0.14)',
+        moodKey: 'happy',
+      };
+    } else {
+      return {
+        label: 'Midnight Deep Drift',
+        subtitle: 'Subtle ambient depths & late-night resonance',
+        icon: Moon,
+        color: 'text-purple-400',
+        bgGlow: 'rgba(192, 132, 252, 0.14)',
+        moodKey: 'chill',
+      };
+    }
+  }, []);
+
+  const heroDailyMix = useMemo(() => {
+    if (dailyMixes.length > 0) return dailyMixes[0];
+    const candidateTracks = madeForYouTracks.length > 0 ? madeForYouTracks : trendingTracks;
+    return {
+      id: 'daily_mix_default',
+      title: 'Daily Discovery Flow',
+      category: 'discovery' as const,
+      subtitle: dominantLanguage
+        ? `Personalized mix tailored to ${dominantLanguage} & global favorites`
+        : 'Curated daily flow tailored to your listening signature',
+      accentColor: '#00e5ff',
+      tracks: candidateTracks,
+      gradient: 'from-[#00e5ff]/25 via-purple-600/15 to-[#141520]',
+      icon: Sparkles,
+    };
+  }, [dailyMixes, madeForYouTracks, trendingTracks, dominantLanguage]);
+
+  const resumeCandidate = useMemo(() => {
+    return currentTrack || recentlyPlayed[0] || heroDailyMix.tracks[0] || null;
+  }, [currentTrack, recentlyPlayed, heroDailyMix.tracks]);
+
+  const latestRadarItem = useMemo(() => {
+    return radarItems.length > 0 ? radarItems[0] : null;
+  }, [radarItems]);
+
   // Helper renderer for standard horizontal track row
   const renderTrackCard = (
     track: Track,
@@ -461,6 +531,217 @@ export const HomeView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* ─── FEATURE 6: VISIONOS GLASS BENTO GRID SHOWCASE ─── */}
+      <section className="w-full max-w-full min-w-0">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 w-full">
+          {/* Tile 1: Daily Mix 1 Mosaic Hero (Span 7 on sm, full on mobile) */}
+          <div
+            onClick={() => {
+              if (heroDailyMix.tracks.length > 0) {
+                playTrack(heroDailyMix.tracks[0], heroDailyMix.tracks);
+              }
+            }}
+            className="sm:col-span-7 relative group overflow-hidden rounded-3xl p-5 border border-white/[0.08] hover:border-[var(--aura-accent,#00e5ff)]/40 bg-gradient-to-br from-white/[0.04] to-white/[0.01] backdrop-blur-xl shadow-xl cursor-pointer active:scale-[0.98] transition-all duration-300 flex flex-col justify-between min-h-[170px]"
+            style={{
+              background: `radial-gradient(circle at 10% 20%, rgba(var(--aura-accent-rgb, 0, 229, 255), 0.15) 0%, transparent 75%), rgba(255, 255, 255, 0.02)`,
+            }}
+          >
+            {/* Top metadata */}
+            <div className="flex items-start justify-between gap-3 z-10">
+              <div className="flex flex-col gap-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-2 w-2 rounded-full bg-[var(--aura-accent,#00e5ff)] animate-pulse" />
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-[var(--aura-accent,#00e5ff)] font-mono">
+                    DAILY MIX 1 • ADAPTIVE FLOW
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-white tracking-tight leading-snug group-hover:text-[var(--aura-accent,#00e5ff)] transition-colors line-clamp-1">
+                  {heroDailyMix.title}
+                </h3>
+                <p className="text-xs text-zinc-400 line-clamp-1">
+                  {heroDailyMix.subtitle}
+                </p>
+              </div>
+
+              {/* 1-Tap Floating Play Button */}
+              <div className="w-11 h-11 rounded-full bg-[var(--aura-accent,#00e5ff)] text-black flex items-center justify-center shrink-0 shadow-lg shadow-[var(--aura-accent,#00e5ff)]/30 group-hover:scale-105 transition-transform">
+                <Play className="w-5 h-5 fill-current translate-x-0.5" />
+              </div>
+            </div>
+
+            {/* Bottom: 4-Artwork Mosaic preview row */}
+            <div className="flex items-center justify-between pt-3 z-10 border-t border-white/5">
+              <div className="flex items-center -space-x-2.5 overflow-hidden">
+                {heroDailyMix.tracks.slice(0, 4).map((trk, i) => (
+                  <div
+                    key={trk.id || i}
+                    className="w-8 h-8 rounded-full border-2 border-[#0e0f15] overflow-hidden shadow-md shrink-0 bg-zinc-800"
+                  >
+                    <TrackArtwork
+                      artworkUrl={trk.artwork}
+                      title={trk.title}
+                      artist={trk.artist}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ))}
+              </div>
+              <span className="text-[11px] font-semibold text-zinc-400 font-mono">
+                {heroDailyMix.tracks.length} curated tracks
+              </span>
+            </div>
+          </div>
+
+          {/* Tile 2: Jump Back In / Quick Resume (Span 5 on sm, full on mobile) */}
+          <div
+            onClick={() => {
+              if (resumeCandidate) {
+                if (currentTrack?.id === resumeCandidate.id) {
+                  useAudioStore.getState().togglePlay();
+                } else {
+                  playTrack(resumeCandidate, recentlyPlayed.length > 0 ? recentlyPlayed : [resumeCandidate]);
+                }
+              }
+            }}
+            className="sm:col-span-5 relative group overflow-hidden rounded-3xl p-5 border border-white/[0.08] hover:border-white/20 bg-gradient-to-br from-white/[0.03] to-white/[0.01] backdrop-blur-xl shadow-xl cursor-pointer active:scale-[0.98] transition-all duration-300 flex flex-col justify-between min-h-[170px]"
+          >
+            <div className="flex items-center justify-between gap-2 z-10">
+              <div className="flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                <span className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-400 font-mono">
+                  JUMP BACK IN
+                </span>
+              </div>
+              {currentTrack && isPlaying && (
+                <span className="px-2 py-0.5 rounded-full bg-[var(--aura-accent,#00e5ff)]/15 border border-[var(--aura-accent,#00e5ff)]/30 text-[9px] font-extrabold text-[var(--aura-accent,#00e5ff)] font-mono uppercase tracking-wider">
+                  PLAYING
+                </span>
+              )}
+            </div>
+
+            {resumeCandidate ? (
+              <div className="flex items-center gap-3.5 my-auto z-10">
+                <div className="relative w-14 h-14 rounded-2xl overflow-hidden shrink-0 border border-white/10 shadow-lg">
+                  <TrackArtwork
+                    artworkUrl={resumeCandidate.artwork}
+                    title={resumeCandidate.title}
+                    artist={resumeCandidate.artist}
+                    className="w-full h-full object-cover"
+                  />
+                  {currentTrack?.id === resumeCandidate.id && isPlaying && (
+                    <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center">
+                      <div className="aura-playing-bars">
+                        <span className="aura-playing-bar" />
+                        <span className="aura-playing-bar" />
+                        <span className="aura-playing-bar" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-col min-w-0 flex-1">
+                  <span className="text-sm font-bold text-white truncate group-hover:text-[var(--aura-accent,#00e5ff)] transition-colors">
+                    {resumeCandidate.title}
+                  </span>
+                  <span className="text-xs text-zinc-400 truncate mt-0.5">
+                    {resumeCandidate.artist}
+                  </span>
+                </div>
+                <div className="w-9 h-9 rounded-full bg-white/10 group-hover:bg-white/20 text-white flex items-center justify-center shrink-0 transition-colors">
+                  {currentTrack?.id === resumeCandidate.id && isPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current translate-x-0.5" />
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 my-auto z-10 text-zinc-500 text-xs">
+                <span>Play a track to enable quick resume</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between z-10 border-t border-white/5 pt-2 text-[10px] text-zinc-500 font-mono">
+              <span>{resumeCandidate?.codec || 'AUTO CODEC'}</span>
+              <span>{resumeCandidate?.bitrate || 'LOSSLESS'}</span>
+            </div>
+          </div>
+
+          {/* Tile 3: Acoustic Mood (Span 6 on sm, full on mobile) */}
+          <div
+            onClick={() => {
+              setSelectedMood(acousticMoodContext.moodKey);
+              if (moodMixTracks.length > 0) {
+                playTrack(moodMixTracks[0], moodMixTracks);
+              }
+            }}
+            className="sm:col-span-6 relative group overflow-hidden rounded-3xl p-4.5 border border-white/[0.08] hover:border-white/20 bg-white/[0.02] backdrop-blur-xl shadow-xl cursor-pointer active:scale-[0.98] transition-all duration-300 flex items-center justify-between gap-4"
+            style={{
+              background: `radial-gradient(circle at 10% 50%, ${acousticMoodContext.bgGlow} 0%, transparent 70%), rgba(255, 255, 255, 0.02)`,
+            }}
+          >
+            <div className="flex items-center gap-3.5 min-w-0 z-10">
+              <div className="w-12 h-12 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 shadow-inner">
+                <acousticMoodContext.icon className={`w-6 h-6 ${acousticMoodContext.color}`} />
+              </div>
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-400 font-mono">
+                    ACOUSTIC VIBE
+                  </span>
+                </div>
+                <h4 className="text-sm font-bold text-white truncate mt-0.5">
+                  {acousticMoodContext.label}
+                </h4>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {acousticMoodContext.subtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="w-8 h-8 rounded-full bg-white/10 group-hover:bg-white/20 flex items-center justify-center shrink-0 text-white transition-colors">
+              <ChevronRight className="w-4 h-4" />
+            </div>
+          </div>
+
+          {/* Tile 4: Release Radar / Artist Pulse (Span 6 on sm, full on mobile) */}
+          <div
+            onClick={() => {
+              if (latestRadarItem?.track) {
+                playTrack(latestRadarItem.track, [latestRadarItem.track]);
+              } else {
+                setActiveView('search');
+              }
+            }}
+            className="sm:col-span-6 relative group overflow-hidden rounded-3xl p-4.5 border border-white/[0.08] hover:border-white/20 bg-white/[0.02] backdrop-blur-xl shadow-xl cursor-pointer active:scale-[0.98] transition-all duration-300 flex items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-3.5 min-w-0 z-10">
+              <div className="w-12 h-12 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center shrink-0 shadow-inner">
+                <Radio className="w-6 h-6 text-purple-400" />
+              </div>
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-purple-400 font-mono">
+                    {latestRadarItem ? 'NEW RELEASE DROP' : 'RELEASE RADAR'}
+                  </span>
+                </div>
+                <h4 className="text-sm font-bold text-white truncate mt-0.5">
+                  {latestRadarItem ? latestRadarItem.artist : 'Followed Artists Radar'}
+                </h4>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {latestRadarItem
+                    ? `${latestRadarItem.title} (${latestRadarItem.releaseType})`
+                    : 'Track fresh album & single drops in real time'}
+                </p>
+              </div>
+            </div>
+
+            <div className="w-8 h-8 rounded-full bg-white/10 group-hover:bg-white/20 flex items-center justify-center shrink-0 text-white transition-colors">
+              <ChevronRight className="w-4 h-4" />
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* ─── SECTION 1: RECENTLY PLAYED ─── */}
       <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
@@ -781,7 +1062,7 @@ export const HomeView: React.FC = () => {
               </div>
 
               {/* Quick 1-tap artist follow pills */}
-              <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none pt-1">
+              <div className="w-full max-w-full min-w-0 flex gap-2 overflow-x-auto pb-1 scrollbar-none pt-1 aura-horizontal-carousel">
                 {[
                   { id: 'art_ar_rahman', name: 'A.R. Rahman', avatar: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=100' },
                   { id: 'art_anirudh', name: 'Anirudh Ravichander', avatar: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=100' },
@@ -882,23 +1163,56 @@ export const HomeView: React.FC = () => {
         </section>
       )}
 
-      {/* ─── SECTION 4: ACROSS LANGUAGES ─── */}
-      {acrossLanguagesTracks.length > 0 && (
-        <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
-          <SectionHeader
-            title="Across Languages"
-            subtitle={
-              acrossLanguagesSection?.subtitle ||
-              `${dominantLanguage ? `${dominantLanguage} & ` : ''}Telugu · Tamil · Hindi · English & more`
-            }
-            rightAction={
-              <div className="flex items-center justify-center w-7 h-7 rounded-xl bg-[var(--aura-accent,#00e5ff)]/10 border border-[var(--aura-accent,#00e5ff)]/20">
+      {/* ─── UNIFIED SECTION: EXPLORE BY VIBE & LANGUAGE ─── */}
+      <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center justify-center w-7 h-7 rounded-xl bg-[var(--aura-accent,#00e5ff)]/10 border border-[var(--aura-accent,#00e5ff)]/20">
+              {vibeTab === 'mood' ? (
+                <Heart className="w-3.5 h-3.5 text-rose-400" />
+              ) : (
                 <Languages className="w-3.5 h-3.5 text-[var(--aura-accent,#00e5ff)]" />
-              </div>
-            }
-          />
+              )}
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white tracking-tight">
+                {vibeTab === 'mood' ? 'Explore by Vibe' : 'Across Languages'}
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                {vibeTab === 'mood'
+                  ? 'Romantic · Energetic · Chill · Emotional · Focus'
+                  : `${dominantLanguage ? `${dominantLanguage} & ` : ''}Telugu · Tamil · Hindi · English & more`}
+              </p>
+            </div>
+          </div>
 
-          {/* Interactive Language Filter Pills */}
+          {/* Quick Segment Switcher */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+            <button
+              onClick={() => setVibeTab('mood')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                vibeTab === 'mood'
+                  ? 'bg-[var(--aura-accent,#00e5ff)] text-black font-bold shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Vibes
+            </button>
+            <button
+              onClick={() => setVibeTab('language')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                vibeTab === 'language'
+                  ? 'bg-[var(--aura-accent,#00e5ff)] text-black font-bold shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Languages
+            </button>
+          </div>
+        </div>
+
+        {/* Dynamic Filter Pills */}
+        {vibeTab === 'language' ? (
           <div className="w-full max-w-full min-w-0 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5 aura-horizontal-carousel">
             {[
               { id: 'all', label: 'All Languages' },
@@ -926,37 +1240,7 @@ export const HomeView: React.FC = () => {
               );
             })}
           </div>
-
-          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
-            {acrossLanguagesTracks.length > 0 ? (
-              acrossLanguagesTracks.slice(0, 14).map((track) => {
-                const lang = resolveTrackLanguage(track);
-                const badge = lang !== 'unknown' ? lang : undefined;
-                return renderTrackCard(track, acrossLanguagesTracks, badge);
-              })
-            ) : (
-              <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.04] text-xs text-slate-400 w-full text-center">
-                No tracks currently found in {selectedLanguage}.
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* ─── SECTION 5: MOOD MIX ─── */}
-      {((moodMixSection && moodMixSection.tracks.length > 0) || moodMixTracks.length > 0) && (
-        <section className="w-full max-w-full min-w-0 flex flex-col gap-3">
-          <SectionHeader
-            title="Mood Mix"
-            subtitle="Vibe-matched selection · romantic · energetic · chill · emotional"
-            rightAction={
-              <div className="flex items-center justify-center w-7 h-7 rounded-xl bg-rose-500/10 border border-rose-500/20">
-                <Heart className="w-3.5 h-3.5 text-rose-400" />
-              </div>
-            }
-          />
-
-          {/* Interactive Mood Filter Pills */}
+        ) : (
           <div className="w-full max-w-full min-w-0 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-3.5 px-3.5 aura-horizontal-carousel">
             {[
               { id: 'all', label: 'All Moods', icon: Sparkles },
@@ -984,10 +1268,25 @@ export const HomeView: React.FC = () => {
               );
             })}
           </div>
+        )}
 
-          <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
-            {moodMixTracks.length > 0 ? (
-              moodMixTracks.slice(0, 12).map((track) => {
+        {/* Dynamic Track Cards Carousel */}
+        <div className="w-full max-w-full min-w-0 flex gap-3 overflow-x-auto pb-2 -mx-3.5 px-3.5 scrollbar-none aura-horizontal-carousel">
+          {vibeTab === 'language' ? (
+            acrossLanguagesTracks.length > 0 ? (
+              acrossLanguagesTracks.slice(0, 14).map((track) => {
+                const lang = resolveTrackLanguage(track);
+                const badge = lang !== 'unknown' ? lang : undefined;
+                return renderTrackCard(track, acrossLanguagesTracks, badge);
+              })
+            ) : (
+              <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.04] text-xs text-slate-400 w-full text-center">
+                No tracks currently found in {selectedLanguage}.
+              </div>
+            )
+          ) : (
+            moodMixTracks.length > 0 ? (
+              moodMixTracks.slice(0, 14).map((track) => {
                 const mood = classifyTrackMood(track);
                 return renderTrackCard(track, moodMixTracks, mood || undefined);
               })
@@ -995,10 +1294,10 @@ export const HomeView: React.FC = () => {
               <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.04] text-xs text-slate-400 w-full text-center">
                 No tracks currently match the {selectedMood} mood. Showing all vibes soon!
               </div>
-            )}
-          </div>
-        </section>
-      )}
+            )
+          )}
+        </div>
+      </section>
 
       {/* ─── SECTION 6: DISCOVER ARTISTS ─── */}
       {discoverArtistsTracks.length > 0 && (

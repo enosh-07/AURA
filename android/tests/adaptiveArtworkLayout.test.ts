@@ -44,6 +44,11 @@ describe('AURA Now Playing - Adaptive Album Artwork Layout System', () => {
       expect(useSettingsStore.getState().appearance.nowPlayingArtworkMode).toBe('compact');
     });
 
+    it('allows switching to 4th edge mode (100% Full Album Cover) and immediately updates store', () => {
+      useSettingsStore.getState().setNowPlayingArtworkMode('edge');
+      expect(useSettingsStore.getState().appearance.nowPlayingArtworkMode).toBe('edge');
+    });
+
     it('persists selected artwork mode to localStorage', () => {
       useSettingsStore.getState().setNowPlayingArtworkMode('full');
 
@@ -237,6 +242,19 @@ describe('AURA Now Playing - Adaptive Album Artwork Layout System', () => {
     it('returns null or falsy for null or undefined artwork to trigger procedural placeholder fallback', () => {
       expect(getOptimizedArtworkUrl(null) || '').toBe('');
       expect(getOptimizedArtworkUrl(undefined) || '').toBe('');
+    });
+  });
+
+  describe('4. Ambient Mode (Flowing Lyrics & Dynamic Lighting)', () => {
+    it('manages ambient mode open and close state via UIStore', async () => {
+      const { useUIStore } = await import('../src/stores/useUIStore');
+      expect(useUIStore.getState().isAmbientModeOpen).toBe(false);
+
+      useUIStore.getState().setAmbientModeOpen(true);
+      expect(useUIStore.getState().isAmbientModeOpen).toBe(true);
+
+      useUIStore.getState().setAmbientModeOpen(false);
+      expect(useUIStore.getState().isAmbientModeOpen).toBe(false);
     });
   });
 });

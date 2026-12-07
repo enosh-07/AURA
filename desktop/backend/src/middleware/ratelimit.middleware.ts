@@ -25,10 +25,10 @@ export const generalLimiter = rateLimit({
   handler: jsonHandler,
 });
 
-/** Auth routes: 20 req / 15 min */
+/** Auth routes: 10 req / 15 min (brute force protection) */
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   handler: jsonHandler,

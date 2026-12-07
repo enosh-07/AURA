@@ -51,6 +51,10 @@ public class AuraBackendPlugin extends Plugin {
         server = embeddedServer;
     }
 
+    public static AuraEmbeddedServer getServer() {
+        return server;
+    }
+
     @Override
     public void load() {
         super.load();

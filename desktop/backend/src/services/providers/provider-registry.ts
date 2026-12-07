@@ -15,6 +15,7 @@ import {
 } from './music-provider.interface.js';
 import { localProvider } from './local.provider.js';
 import { jioSaavnProvider } from './jiosaavn.provider.js';
+import { audiusProvider } from './audius.provider.js';
 
 export class MusicProviderRegistry {
   private providers: Map<string, IMusicProvider> = new Map();
@@ -22,6 +23,7 @@ export class MusicProviderRegistry {
   constructor() {
     this.registerProvider(localProvider);
     this.registerProvider(jioSaavnProvider);
+    this.registerProvider(audiusProvider);
   }
 
   public registerProvider(provider: IMusicProvider): void {
@@ -94,10 +96,13 @@ export class MusicProviderRegistry {
     }
 
     // 2. If it has a specific online prefix
+    if (track.id.startsWith('audius_')) {
+      return audiusProvider.resolveStream(track, preferredTier);
+    }
+
     if (
       track.id.startsWith('saavn_') ||
       track.id.startsWith('itunes_') ||
-      track.id.startsWith('audius_') ||
       track.id.startsWith('online_')
     ) {
       return jioSaavnProvider.resolveStream(track, preferredTier);

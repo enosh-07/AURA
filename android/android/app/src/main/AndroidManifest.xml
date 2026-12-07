@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="false"
@@ -75,8 +76,41 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService"/>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </service>
+
+        <!-- Media3 MediaButtonReceiver for Lock-Screen & Bluetooth AVRCP Hardware Controls -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Remove legacy @capgo/capacitor-media-session declarations so Media3 is the sole MEDIA_BUTTON handler -->
+        <receiver
+            android:name="androidx.media.session.MediaButtonReceiver"
+            tools:node="remove" />
+        <service
+            android:name="com.capgo.mediasession.MediaSessionService"
+            tools:node="remove" />
+
+        <!-- Native Android Home Screen Interactive Widget -->
+        <receiver
+            android:name=".widget.AuraWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.aura.app.ACTION_WIDGET_PLAY_PAUSE" />
+                <action android:name="com.aura.app.ACTION_WIDGET_NEXT" />
+                <action android:name="com.aura.app.ACTION_WIDGET_PREV" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_widget_info" />
+        </receiver>
     </application>
 
     <!-- ====================================================================

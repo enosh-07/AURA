@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { VisualizerMode, Album } from '../types/audio';
+import { VisualizerMode, Album, Track, Playlist } from '../types/audio';
+import { trackIntelligenceService } from '../services/trackIntelligence.service';
 
 export type MainView =
   | 'home'
@@ -18,7 +19,9 @@ export type MainView =
 
 interface UIStoreState {
   activeView: MainView;
+  previousView: MainView | null;
   selectedPlaylistId: string | null;
+  selectedPlaylistMetadata: (Playlist & { tracks?: Track[] }) | null;
   selectedArtistId: string | null;
   selectedAlbumId: string | null;
   selectedAlbumMetadata: Partial<Album> | null;
@@ -38,6 +41,10 @@ interface UIStoreState {
   isCommandPaletteOpen: boolean;
   isQueueDrawerOpen: boolean;
   isQualityPanelOpen: boolean;
+  isRewindOpen: boolean;
+  isAmbientModeOpen: boolean;
+  isCreditsModalOpen: boolean;
+  creditsTrack: Track | null;
 
   // Visualizer settings
   visualizerMode: VisualizerMode;
@@ -55,6 +62,7 @@ interface UIStoreState {
   openSettings: (category?: string) => void;
   openArtistView: (artistId: string) => void;
   openAlbumView: (albumId: string, metadata?: Partial<Album>) => void;
+  openPlaylistView: (playlistId: string, metadata?: Playlist & { tracks?: Track[] }) => void;
   setSelectedLanguage: (lang: string) => void;
   setSearchQuery: (q: string) => void;
   setSelectedMood: (mood: string | null) => void;
@@ -68,6 +76,10 @@ interface UIStoreState {
   setCommandPaletteOpen: (open: boolean) => void;
   setQueueDrawerOpen: (open: boolean) => void;
   setQualityPanelOpen: (open: boolean) => void;
+  setRewindOpen: (open: boolean) => void;
+  setAmbientModeOpen: (open: boolean) => void;
+  openCreditsModal: (track?: Track) => void;
+  closeCreditsModal: () => void;
   setVisualizerMode: (mode: VisualizerMode) => void;
   setVisualizerIntensity: (intensity: number) => void;
   toggleVisualizer: () => void;
@@ -78,7 +90,9 @@ interface UIStoreState {
 
 export const useUIStore = create<UIStoreState>((set) => ({
   activeView: 'home',
+  previousView: null,
   selectedPlaylistId: null,
+  selectedPlaylistMetadata: null,
   selectedArtistId: null,
   selectedAlbumId: null,
   selectedAlbumMetadata: null,
@@ -97,6 +111,10 @@ export const useUIStore = create<UIStoreState>((set) => ({
   isCommandPaletteOpen: false,
   isQueueDrawerOpen: false,
   isQualityPanelOpen: false,
+  isRewindOpen: false,
+  isAmbientModeOpen: false,
+  isCreditsModalOpen: false,
+  creditsTrack: null,
 
   visualizerMode: 'bars',
   visualizerIntensity: 1.0,
@@ -108,17 +126,26 @@ export const useUIStore = create<UIStoreState>((set) => ({
   targetSettingsCategory: null,
 
   setActiveView: (view, contextId = null) => {
-    if (view === 'playlist') {
-      set({ activeView: view, selectedPlaylistId: contextId });
-    } else if (view === 'artist') {
-      set({ activeView: view, selectedArtistId: contextId });
-    } else if (view === 'album') {
-      set({ activeView: view, selectedAlbumId: contextId });
-    } else if (view === 'library') {
-      set({ activeView: view, selectedLibraryTab: (contextId as any) || null });
-    } else {
-      set({ activeView: view });
-    }
+    set((state) => {
+      const prev = state.activeView !== view ? state.activeView : state.previousView;
+      if (view === 'playlist') {
+        return { activeView: view, previousView: prev, selectedPlaylistId: contextId, selectedPlaylistMetadata: null };
+      } else if (view === 'artist') {
+        return { activeView: view, previousView: prev, selectedArtistId: contextId };
+      } else if (view === 'album') {
+        return { activeView: view, previousView: prev, selectedAlbumId: contextId };
+      } else if (view === 'library') {
+        return { activeView: view, previousView: prev, selectedLibraryTab: (contextId as any) || null };
+      } else if (view === 'downloads') {
+        return { activeView: 'library', previousView: prev, selectedLibraryTab: 'downloads' };
+      } else if (view === 'studio' || view === 'cutter') {
+        return { activeView: 'library', previousView: prev, selectedLibraryTab: 'local' };
+      } else if (view === 'social') {
+        return { activeView: 'home', previousView: prev };
+      } else {
+        return { activeView: view, previousView: prev };
+      }
+    });
   },
 
   openSettings: (category = 'general') => {
@@ -131,11 +158,46 @@ export const useUIStore = create<UIStoreState>((set) => ({
   },
 
   openArtistView: (artistId: string) => {
-    set({ activeView: 'artist', selectedArtistId: artistId });
+    let sanitizedId = artistId;
+    if (sanitizedId) {
+      try {
+        const decoded = decodeURIComponent(sanitizedId);
+        // If it's already an official numeric ID like artist_544471__Thaman+S, leave it untouched
+        if (!/_\d{3,}__/.test(sanitizedId)) {
+          let clean = decoded.replace(/^(artist_|saavn_artist_|itunes_artist_)/, '');
+          if (clean.includes('__')) {
+            const parts = clean.split('__');
+            clean = parts[1] || parts[0];
+          }
+          const primary = clean.split(/(?:,\s*|\s+(?:feat\.|ft\.|&|with|vs\.|and)\s+)/i)[0].trim();
+          const canonical = trackIntelligenceService.resolveArtistAlias(primary);
+          sanitizedId = `artist_${encodeURIComponent(canonical)}__${encodeURIComponent(canonical)}`;
+        }
+      } catch (_) {}
+    }
+    set((state) => ({
+      activeView: 'artist',
+      previousView: state.activeView !== 'artist' ? state.activeView : state.previousView,
+      selectedArtistId: sanitizedId,
+    }));
   },
 
   openAlbumView: (albumId: string, metadata?: Partial<Album>) => {
-    set({ activeView: 'album', selectedAlbumId: albumId, selectedAlbumMetadata: metadata || null });
+    set((state) => ({
+      activeView: 'album',
+      previousView: state.activeView !== 'album' ? state.activeView : state.previousView,
+      selectedAlbumId: albumId,
+      selectedAlbumMetadata: metadata || null,
+    }));
+  },
+
+  openPlaylistView: (playlistId: string, metadata?: Playlist & { tracks?: Track[] }) => {
+    set((state) => ({
+      activeView: 'playlist',
+      previousView: state.activeView !== 'playlist' ? state.activeView : state.previousView,
+      selectedPlaylistId: playlistId,
+      selectedPlaylistMetadata: metadata || null,
+    }));
   },
 
   setSelectedLanguage: (selectedLanguage) => set({ selectedLanguage }),
@@ -170,6 +232,10 @@ export const useUIStore = create<UIStoreState>((set) => ({
   setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
   setQueueDrawerOpen: (isQueueDrawerOpen) => set({ isQueueDrawerOpen }),
   setQualityPanelOpen: (isQualityPanelOpen) => set({ isQualityPanelOpen }),
+  setRewindOpen: (isRewindOpen: boolean) => set({ isRewindOpen }),
+  setAmbientModeOpen: (isAmbientModeOpen: boolean) => set({ isAmbientModeOpen }),
+  openCreditsModal: (track?: Track) => set({ isCreditsModalOpen: true, creditsTrack: track || null }),
+  closeCreditsModal: () => set({ isCreditsModalOpen: false, creditsTrack: null }),
 
   setVisualizerMode: (visualizerMode) => set({ visualizerMode }),
   setVisualizerIntensity: (visualizerIntensity) => set({ visualizerIntensity }),

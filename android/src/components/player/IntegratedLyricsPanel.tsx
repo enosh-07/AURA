@@ -193,7 +193,7 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
         ref={containerRef}
         onTouchStart={() => setIsAutoFollowEnabled(false)}
         onWheel={() => setIsAutoFollowEnabled(false)}
-        className="w-full min-h-[420px] max-h-[600px] overflow-y-auto rounded-3xl bg-[#0f1017]/90 border border-white/10 p-5 sm:p-6 shadow-2xl backdrop-blur-2xl flex flex-col scroll-smooth scrollbar-none [mask-image:linear-gradient(to_bottom,transparent_0%,black_8%,black_92%,transparent_100%)] relative"
+        className="w-full min-h-[420px] max-h-[600px] overflow-y-auto rounded-3xl bg-[#0d0e15]/95 border border-white/10 p-5 sm:p-6 shadow-2xl flex flex-col scroll-smooth scrollbar-none relative"
       >
         {/* Loading State */}
         {(lyricsState.status === 'loading' || isTrackMismatch) && (
@@ -219,7 +219,7 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
 
         {/* Synchronized Lines */}
         {hasSync && !isTrackMismatch && (
-          <div className="flex flex-col gap-5 py-6">
+          <div className="flex flex-col gap-4 py-4">
             {lines.map((line, idx) => {
               const isActive = idx === activeIndex;
               const isPast = idx < activeIndex;
@@ -243,24 +243,18 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
                   key={idx}
                   ref={isActive ? activeLineRef : null}
                   onClick={() => handleLineTap(line.time)}
-                  className={`flex flex-col text-left transition-all duration-300 cursor-pointer select-none rounded-xl p-2 ${
-                    isActive
-                      ? 'scale-[1.02] bg-white/[0.06] shadow-sm'
-                      : isPast
-                      ? 'opacity-40 hover:opacity-75'
-                      : 'opacity-25 hover:opacity-60'
-                  }`}
+                  className="flex flex-col text-left cursor-pointer select-none py-1.5 px-2 rounded-xl transition-colors duration-200 hover:bg-white/[0.04]"
                   title={`Seek to ${Math.floor(line.time / 60)}:${Math.floor(line.time % 60)
                     .toString()
                     .padStart(2, '0')}`}
                 >
                   <p
-                    className={`font-bold tracking-tight transition-colors leading-relaxed ${
+                    className={`tracking-normal leading-relaxed transition-colors duration-200 ${
                       isActive
-                        ? 'text-aura-cyan text-[19px] sm:text-[21px] font-black drop-shadow-[0_0_15px_rgba(0,229,255,0.5)]'
+                        ? 'text-white text-[19px] sm:text-[21px] font-bold'
                         : isPast
-                        ? 'text-slate-300 text-[16px] sm:text-[17px]'
-                        : 'text-slate-500 text-[16px] sm:text-[17px]'
+                        ? 'text-slate-300/70 text-[16px] sm:text-[17px] font-medium'
+                        : 'text-slate-300/80 text-[16px] sm:text-[17px] font-medium'
                     }`}
                   >
                     {primaryText || '♪'}
@@ -268,8 +262,8 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
 
                   {currentMode === 'dual' && secondaryText && (
                     <p
-                      className={`mt-0.5 text-xs sm:text-sm font-medium tracking-normal ${
-                        isActive ? 'text-purple-300' : 'text-purple-400/40'
+                      className={`mt-1 text-xs sm:text-sm font-normal tracking-normal ${
+                        isActive ? 'text-slate-300' : 'text-slate-400/75'
                       }`}
                     >
                       {secondaryText}

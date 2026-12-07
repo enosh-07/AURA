@@ -107,7 +107,7 @@ export const CommandPalette: React.FC = () => {
     },
     {
       id: 'cmd-audiolab',
-      title: 'Open 10-Band Equalizer & Audio Lab',
+      title: 'Open 5-Band Equalizer & Audio Lab',
       icon: Sliders,
       category: 'Audio Controls',
       action: () => setAudioLabOpen(true),

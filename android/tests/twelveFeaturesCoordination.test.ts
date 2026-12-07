@@ -405,7 +405,7 @@ describe('AURA Mobile — 12-Feature Coordinated Implementation Suite', () => {
   // Feature 9: Audio Lab
   // =========================================================================
   describe('Feature 9: Audio Lab', () => {
-    it('manages 10-band Graphic EQ gain with [-12dB, +12dB] clamping', () => {
+    it('manages 5-band Graphic EQ gain with [-10dB, +10dB] clamping', () => {
       const lab = useAudioLabStore.getState();
 
       lab.setBandGain(0, 6.5);
@@ -413,10 +413,10 @@ describe('AURA Mobile — 12-Feature Coordinated Implementation Suite', () => {
 
       // Clamping limits
       lab.setBandGain(0, 25);
-      expect(useAudioLabStore.getState().settings.bands[0]).toBe(12);
+      expect(useAudioLabStore.getState().settings.bands[0]).toBe(10);
 
       lab.setBandGain(0, -30);
-      expect(useAudioLabStore.getState().settings.bands[0]).toBe(-12);
+      expect(useAudioLabStore.getState().settings.bands[0]).toBe(-10);
     });
 
     it('supports A/B comparison slot toggling and master bypass', () => {

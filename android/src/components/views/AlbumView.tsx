@@ -3,6 +3,7 @@ import { useUIStore } from '../../stores/useUIStore';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { apiClient } from '../../services/apiClient';
+import { queueManager } from '../../services/queueManager.service';
 import { Album, Track } from '../../types/audio';
 import { TrackRow } from '../common/TrackRow';
 import { SectionHeader } from '../design-system';
@@ -30,6 +31,7 @@ import {
 export const AlbumView: React.FC = () => {
   const selectedAlbumId = useUIStore((state) => state.selectedAlbumId);
   const selectedAlbumMetadata = useUIStore((state) => state.selectedAlbumMetadata);
+  const previousView = useUIStore((state) => state.previousView);
   const setActiveView = useUIStore((state) => state.setActiveView);
   const openArtistView = useUIStore((state) => state.openArtistView);
   const playTrack = useAudioStore((state) => state.playTrack);
@@ -53,7 +55,7 @@ export const AlbumView: React.FC = () => {
     setErrorMessage(null);
 
     try {
-      // 1. Check local library tracks first for instantaneous offline loading
+      // 1. Instantaneous optimistic loading from local library cache (offline resilient)
       const allLibraryTracks = useLibraryStore.getState().allTracks;
       const matchingLocalTracks = allLibraryTracks.filter(
         (t: Track) =>
@@ -72,34 +74,90 @@ export const AlbumView: React.FC = () => {
           trackIds: matchingLocalTracks.map((t: Track) => t.id),
           tracks: matchingLocalTracks,
         });
-        setIsLoading(false);
-        return;
+
+        // If user is completely offline, early return since online fetching cannot succeed
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setIsLoading(false);
+          return;
+        }
       }
 
-      // 2. Fetch from online API
+      // 2. Fetch full official album from online API
       let res = await apiClient.getOnlineAlbum(albumId);
 
-      // 3. Resilient fallback: If direct ID returned no tracks, search by album title
-      if ((!res || !res.tracks || res.tracks.length === 0) && selectedAlbumMetadata?.title) {
+      // 3. Fallback: If direct ID returned 0 or fewer tracks than expected, resolve by album metadata title
+      const metaTitle = selectedAlbumMetadata?.title;
+      if ((!res || !res.tracks || res.tracks.length < 5) && (metaTitle || albumId)) {
         try {
-          const searchRes = await apiClient.searchOnlineCatalog(selectedAlbumMetadata.title, undefined, 30);
-          if (searchRes && searchRes.tracks && searchRes.tracks.length > 0) {
-            const normTitle = selectedAlbumMetadata.title.toLowerCase();
-            const albumTracks = searchRes.tracks.filter(
-              (t: Track) => t.album?.toLowerCase().includes(normTitle) || normTitle.includes(t.album?.toLowerCase() || '')
-            );
-            const resolvedTracks = albumTracks.length > 0 ? albumTracks : searchRes.tracks.slice(0, 15);
-            res = {
-              id: albumId,
-              title: selectedAlbumMetadata.title,
-              artist: selectedAlbumMetadata.artist || resolvedTracks[0]?.artist || 'Soundtrack',
-              artwork: selectedAlbumMetadata.artwork || resolvedTracks[0]?.artwork || '',
-              year: selectedAlbumMetadata.year || resolvedTracks[0]?.year || 2024,
-              genre: selectedAlbumMetadata.genre || resolvedTracks[0]?.genre || 'Soundtrack',
-              trackCount: resolvedTracks.length,
-              trackIds: resolvedTracks.map((t: Track) => t.id),
-              tracks: resolvedTracks,
-            };
+          const candidateQuery = metaTitle || albumId.replace(/^(saavn_album_|itunes_album_|album_)/, '').replace(/_/g, ' ');
+          const resolvedByTitle = await apiClient.getOnlineAlbum(candidateQuery);
+          if (resolvedByTitle && resolvedByTitle.tracks && resolvedByTitle.tracks.length > (res?.tracks?.length || 0)) {
+            res = { ...resolvedByTitle, id: albumId };
+          }
+        } catch (titleFallbackErr) {
+          console.warn('[AlbumView] Title fallback lookup failed:', titleFallbackErr);
+        }
+
+        // 3b. Try with core title without score/soundtrack noise words (e.g. "They Call Him OG" for "They Call Him OG (Original Background Score)")
+        if (!res || !res.tracks || res.tracks.length < 5) {
+          try {
+            const rawTitle = metaTitle || albumId.replace(/^(saavn_album_|itunes_album_|album_)/, '').replace(/_/g, ' ');
+            const coreTitle = rawTitle
+              .replace(/\s*\([^)]*(?:score|soundtrack|ost|bgm|motion\s*picture|original)[^)]*\)/gi, '')
+              .replace(/\b(original\s+background\s+score|background\s+score|original\s+score|soundtrack|ost|bgm)\b/gi, '')
+              .trim();
+            if (coreTitle && coreTitle.toLowerCase() !== rawTitle.toLowerCase()) {
+              const resolvedByCore = await apiClient.getOnlineAlbum(coreTitle);
+              if (resolvedByCore && resolvedByCore.tracks && resolvedByCore.tracks.length > (res?.tracks?.length || 0)) {
+                res = {
+                  ...resolvedByCore,
+                  id: albumId,
+                  title: metaTitle || resolvedByCore.title,
+                  artwork: selectedAlbumMetadata?.artwork || resolvedByCore.artwork,
+                };
+              }
+            }
+          } catch (coreFallbackErr) {
+            console.warn('[AlbumView] Core title fallback lookup failed:', coreFallbackErr);
+          }
+        }
+      }
+
+      // 4. Secondary fallback: Search query if still missing tracks
+      const fallbackQuery =
+        metaTitle ||
+        (albumId.includes('_') ? albumId.replace(/^(saavn_album_|itunes_album_|album_)/, '').replace(/_/g, ' ').trim() : '');
+      const searchArtist = selectedAlbumMetadata?.artist || '';
+
+      if ((!res || !res.tracks || res.tracks.length < 5) && fallbackQuery) {
+        try {
+          const rawQ = fallbackQuery
+            .replace(/\s*\([^)]*(?:score|soundtrack|ost|bgm|motion\s*picture|original)[^)]*\)/gi, '')
+            .replace(/\b(original\s+background\s+score|background\s+score|original\s+score|soundtrack|ost|bgm)\b/gi, '')
+            .trim();
+          const queryToSearch = rawQ || fallbackQuery;
+          const searchRes = await apiClient.searchOnlineCatalog(queryToSearch, undefined, 50);
+          if (searchRes && searchRes.tracks && searchRes.tracks.length > (res?.tracks?.length || 0)) {
+            const normTitle = fallbackQuery.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const normRawQ = queryToSearch.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const albumTracks = searchRes.tracks.filter((t: Track) => {
+              const normTrackAlb = (t.album || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+              return normTrackAlb.includes(normTitle) || normTitle.includes(normTrackAlb) || normTrackAlb.includes(normRawQ);
+            });
+            const resolvedTracks = albumTracks.length > (res?.tracks?.length || 0) ? albumTracks : (res?.tracks || searchRes.tracks);
+            if (resolvedTracks.length > (res?.tracks?.length || 0)) {
+              res = {
+                id: albumId,
+                title: selectedAlbumMetadata?.title || resolvedTracks[0]?.album || fallbackQuery,
+                artist: selectedAlbumMetadata?.artist || resolvedTracks[0]?.artist || 'Soundtrack',
+                artwork: selectedAlbumMetadata?.artwork || resolvedTracks[0]?.artwork || '',
+                year: selectedAlbumMetadata?.year || resolvedTracks[0]?.year || 2024,
+                genre: selectedAlbumMetadata?.genre || resolvedTracks[0]?.genre || 'Soundtrack',
+                trackCount: resolvedTracks.length,
+                trackIds: resolvedTracks.map((t: Track) => t.id),
+                tracks: resolvedTracks,
+              };
+            }
           }
         } catch (searchFallbackErr) {
           console.warn('[AlbumView] Title search fallback failed:', searchFallbackErr);
@@ -107,10 +165,18 @@ export const AlbumView: React.FC = () => {
       }
 
       if (res && res.tracks && res.tracks.length > 0) {
+        // Merge offline/downloaded properties from local library if available
+        if (matchingLocalTracks.length > 0) {
+          const localMap = new Map(matchingLocalTracks.map((lt: Track) => [lt.id, lt]));
+          const merged = res.tracks.map((rt: Track) => {
+            const local = localMap.get(rt.id);
+            return local ? { ...rt, isLocal: local.isLocal, audioUrl: local.audioUrl || rt.audioUrl } : rt;
+          });
+          res.tracks = merged;
+        }
         setAlbum(res);
-      } else if (res) {
-        setAlbum(res);
-      } else {
+        queueManager.updateContextTracksIfActive(albumId, res.tracks);
+      } else if (matchingLocalTracks.length === 0) {
         setHasError(true);
         setErrorMessage('Unable to load album tracks from audio providers.');
       }
@@ -219,7 +285,7 @@ export const AlbumView: React.FC = () => {
       {/* Top Navigation Row */}
       <div className="flex items-center justify-between pt-2">
         <button
-          onClick={() => setActiveView('search')}
+          onClick={() => setActiveView(previousView || 'search')}
           className="flex items-center gap-2 text-xs font-semibold text-aura-muted hover:text-white transition-colors py-1 px-2 -ml-2 rounded-lg hover:bg-white/5 active:scale-95"
         >
           <ArrowLeft className="w-4 h-4 text-aura-cyan" />

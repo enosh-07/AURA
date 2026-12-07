@@ -74,6 +74,17 @@ export function sanitizeUrl(url?: string): string {
   }
 }
 
+/**
+ * Strips filesystem paths from error messages to prevent leaking local directory structure.
+ * Prevents errors like "Cannot read C:\Users\username\..." from being surfaced to the UI.
+ */
+export function sanitizeErrorMessage(message: string): string {
+  return message
+    .replace(/[A-Za-z]:\\[^\s"'<>|]+/g, '[path]')           // Windows absolute paths: C:\Users\...
+    .replace(/\/(?:home|Users|root)\/[^\s"'<>|]+/g, '[path]') // Unix home paths: /home/user/...
+    .replace(/\/tmp\/[^\s"'<>|]+/g, '[path]');                 // Temp paths: /tmp/...
+}
+
 export class PlaybackLogger {
   private static instance: PlaybackLogger | null = null;
   private logHistory: Array<{ timestamp: string; event: PlaybackEventType; level: PlaybackLogLevel; payload: PlaybackLogPayload }> = [];
@@ -121,6 +132,12 @@ export class PlaybackLogger {
   }
 
   public getRecentLogs(): Array<{ timestamp: string; event: PlaybackEventType; level: PlaybackLogLevel; payload: PlaybackLogPayload }> {
+    // Security: Log history is only exposed in development builds.
+    // In production, this prevents inadvertent exposure of track metadata and playback
+    // patterns via the browser DevTools console.
+    if (!(import.meta as any).env?.DEV) {
+      return [];
+    }
     return [...this.logHistory];
   }
 

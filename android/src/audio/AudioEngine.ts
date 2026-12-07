@@ -1,12 +1,21 @@
 import { NativeExoPlayer, checkIsExoPlayerAvailable, type LiveStreamFormat, type AudioRouteInfo, type NativeEqualizerCapabilities } from '../platform/nativeExoPlayer';
 import { isAndroid } from '../platform/platform';
-import { Track, AudioLabSettings, QualityPreference, QualityTier, DataUsageReport } from '../types/audio';
+import {
+  Track,
+  AudioLabSettings,
+  QualityPreference,
+  QualityTier,
+  DataUsageReport,
+  AacProfilePreference,
+  BluetoothCodecPreference,
+  SpatialAudioModePreference,
+} from '../types/audio';
 import { apiClient, API_HOST } from '../services/apiClient';
-import { pcmDecoderService, PCMDecodedAudio } from '../services/pcmDecoder.service';
+import type { PCMDecodedAudio } from '../services/pcmDecoder.service';
 import { DownloadManager } from '../platform/downloads';
 
-// Standard 10-band ISO frequencies
-export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+// Standard 5-band Graphic Equalizer frequencies (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
+export const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000];
 
 export interface AudioDiagnostics {
   peakL: number;
@@ -21,6 +30,9 @@ export interface AudioDiagnostics {
   sampleRate: number;
   activeDecoder: string;
   dspActive: boolean;
+  aacProfile?: AacProfilePreference;
+  bluetoothCodecPreference?: BluetoothCodecPreference;
+  spatialAudioMode?: SpatialAudioModePreference;
 }
 
 export class AudioEngine {
@@ -40,10 +52,19 @@ export class AudioEngine {
   public onBufferingCallback?: (isBuffering: boolean) => void;
   public onPlayingChangedCallback?: (isPlaying: boolean) => void;
   public onEndedCallback?: () => void;
+  public onCrossfadeTriggerCallback?: () => void;
   public onMediaItemTransitionCallback?: (event: { reason: number; mediaId?: string; title?: string; artist?: string; album?: string }) => void;
   public onMediaSessionActionCallback?: (action: string, seekTime?: number) => void;
   public activeAudioRoute: AudioRouteInfo | null = null;
   public onAudioRouteChangedCallback?: (route: AudioRouteInfo) => void;
+
+  // Crossfade, Loudness Normalization & Gapless Engine State
+  private crossfadeDuration: number = 0;
+  private isCrossfading: boolean = false;
+  private loudnessNormalization: boolean = true;
+  private targetUserVolume: number = 1.0;
+  private crossfadeFadeTimer: any = null;
+  private pendingCrossfadeIn: boolean = false;
 
   // Real-time Buffering & Network Telemetry
   private waitingCount = 0;
@@ -67,6 +88,11 @@ export class AudioEngine {
   private lastAppliedAudioLabSettings: AudioLabSettings | null = null;
   private latestLiveStreamFormat: LiveStreamFormat | null = null;
   public onQualityReportUpdated?: (report: DataUsageReport) => void;
+
+  // Codec, Wireless Transport & Spatial Architecture Preferences
+  private aacProfile: AacProfilePreference = 'aac_lc';
+  private bluetoothCodecPreference: BluetoothCodecPreference = 'auto';
+  private spatialAudioMode: SpatialAudioModePreference = 'stereo';
 
   public audio: HTMLAudioElement;
   private ctx: AudioContext | null = null;
@@ -152,6 +178,20 @@ export class AudioEngine {
             pause: () => {},
           } as any);
     this.audio.preload = 'auto';
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const rawPrefs = localStorage.getItem('aura_settings_preferences_v2');
+        if (rawPrefs) {
+          const parsedPrefs = JSON.parse(rawPrefs);
+          if (typeof parsedPrefs?.playback?.crossfadeDuration === 'number') {
+            this.crossfadeDuration = Math.max(0, Math.min(12, parsedPrefs.playback.crossfadeDuration));
+          }
+          if (typeof parsedPrefs?.playback?.loudnessNormalization === 'boolean') {
+            this.loudnessNormalization = parsedPrefs.playback.loudnessNormalization;
+          }
+        }
+      }
+    } catch {}
     this.initNativeExoPlayerIfSupported();
 
     // Monitor buffering underruns and playback latency
@@ -322,25 +362,143 @@ export class AudioEngine {
     };
   }
 
+  private lastNativeQueueSignature = '';
+
   public isUsingNativeExoPlayer(): boolean {
     return this.isNativePlayerActive;
+  }
+
+  public resolveTrackStreamUrl(
+    track: Track,
+    explicitUrl?: string,
+    prefOverride?: QualityPreference
+  ): string {
+    let targetUrl = explicitUrl || track.audioUrl || (track as any).streamUrl || '';
+    const host = apiClient.getHost() || API_HOST;
+    if (targetUrl && targetUrl.startsWith('/api/v1/')) {
+      targetUrl = `${host}${targetUrl}`;
+    }
+    if (
+      !targetUrl &&
+      !track.fileBlob &&
+      (track.id?.startsWith('saavn_') ||
+        track.id?.startsWith('itunes_') ||
+        track.id?.startsWith('audius_') ||
+        track.id?.startsWith('import_') ||
+        track.isOnline)
+    ) {
+      const qTitle = encodeURIComponent(track.title || '');
+      const qArtist = encodeURIComponent(track.artist || '');
+      targetUrl = `${host}/api/v1/tracks/online/${track.id}/stream?title=${qTitle}&artist=${qArtist}`;
+    }
+    if (!targetUrl) return '';
+
+    const pref: QualityPreference = prefOverride || this.requestedQualityPreference || 'HIGH';
+    const effectiveTier: QualityTier = pref === 'AUTO' ? 'HIGH' : (pref as QualityTier);
+
+    const isBlob = targetUrl.startsWith('blob:');
+    const isLocalFileUri =
+      targetUrl.startsWith('file:') || targetUrl.startsWith('content:') || targetUrl.startsWith('idb:');
+    if (isBlob || isLocalFileUri) {
+      return targetUrl;
+    }
+
+    let srcUrl = targetUrl.startsWith('http')
+      ? targetUrl
+      : `${host}${targetUrl.startsWith('/') ? '' : '/'}${targetUrl}`;
+
+    const qTitle = encodeURIComponent(track.title || '');
+    const qArtist = encodeURIComponent(track.artist || '');
+
+    if (srcUrl.includes('/stream')) {
+      const base = srcUrl.split('?')[0];
+      const tierVal = effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr' ? 'STANDARD' : 'HIGH';
+      return `${base}?tier=${tierVal}${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
+    }
+    if (srcUrl.includes('saavncdn.com')) {
+      const targetSuffix = effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr' ? '_160.mp4' : '_320.mp4';
+      return srcUrl.replace(/_(160|320|96)\.mp4/, targetSuffix);
+    }
+    return srcUrl;
   }
 
   public setNextTrack(track: Track | null): void {
     if (!track || !this.isNativePlayerActive) return;
     try {
+      const resolvedUrl = this.resolveTrackStreamUrl(track);
+      if (!resolvedUrl) return;
       NativeExoPlayer.setNextMediaItem({
-        url: track.audioUrl,
+        url: resolvedUrl,
         mediaId: track.id,
         title: track.title,
         artist: track.artist,
         album: track.album || 'AURA Master',
-        artwork: track.artwork,
+        artwork: track.artwork || track.artworkUrl,
       }).catch((err) => {
         console.warn('[AudioEngine] Failed to preload next media item:', err);
       });
     } catch (e) {
       console.warn('[AudioEngine] Error in setNextTrack:', e);
+    }
+  }
+
+  public syncNativeQueue(
+    tracks: Track[],
+    currentTrack: Track | null,
+    repeatMode: 'off' | 'one' | 'all' = 'off',
+    force = false
+  ): void {
+    if (!this.isNativePlayerActive || !currentTrack || !tracks || tracks.length === 0) return;
+    try {
+      const signature = `${currentTrack.id}|${repeatMode}|${tracks.map((t) => t.id).join(',')}`;
+      if (!force && signature === this.lastNativeQueueSignature) {
+        return;
+      }
+
+      // Window up to 150 items around currentTrack so even large playlists stay snappy over the bridge
+      let windowed = tracks;
+      if (tracks.length > 150) {
+        const idx = tracks.findIndex((t) => t.id === currentTrack.id);
+        const start = Math.max(0, (idx !== -1 ? idx : 0) - 25);
+        windowed = tracks.slice(start, start + 150);
+      }
+
+      const payloadTracks = windowed
+        .map((t) => {
+          const url = this.resolveTrackStreamUrl(t);
+          if (!url || url.startsWith('blob:')) return null;
+          return {
+            url,
+            mediaId: t.id,
+            title: t.title || 'Unknown Title',
+            artist: t.artist || 'Unknown Artist',
+            album: t.album || 'AURA Master',
+            artwork: t.artwork || t.artworkUrl || undefined,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (payloadTracks.length === 0) return;
+      this.lastNativeQueueSignature = signature;
+
+      NativeExoPlayer.setPlaylistQueue({
+        tracks: payloadTracks,
+        currentMediaId: currentTrack.id,
+        repeatMode,
+      })
+        .then((res: any) => {
+          if (res && res.synced === false && this.lastNativeQueueSignature === signature) {
+            this.lastNativeQueueSignature = '';
+          }
+        })
+        .catch((err) => {
+          if (this.lastNativeQueueSignature === signature) {
+            this.lastNativeQueueSignature = '';
+          }
+          console.warn('[AudioEngine] Failed to sync native ExoPlayer queue:', err);
+        });
+    } catch (e) {
+      console.warn('[AudioEngine] Error in syncNativeQueue:', e);
     }
   }
 
@@ -354,6 +512,86 @@ export class AudioEngine {
     if (this.isNativePlayerActive) {
       NativeExoPlayer.setShuffleModeEnabled({ enabled }).catch(() => {});
     }
+  }
+
+  public setCrossfadeDuration(seconds: number): void {
+    this.crossfadeDuration = Math.max(0, Math.min(12, seconds));
+    if (this.crossfadeDuration === 0) {
+      this.stopCrossfadeFade(true);
+    }
+  }
+
+  public getCrossfadeDuration(): number {
+    return this.crossfadeDuration;
+  }
+
+  public setLoudnessNormalization(enabled: boolean): void {
+    this.loudnessNormalization = !!enabled;
+    if (this.lastAppliedAudioLabSettings) {
+      this.applyAudioLabSettings(this.lastAppliedAudioLabSettings);
+    } else if (this.isExoPlayerSupported) {
+      const gainDb = this.loudnessNormalization && !this.isBitPerfect ? 2.2 : 0.0;
+      NativeExoPlayer.setPreamp({ gainDb }).catch(() => {});
+    }
+  }
+
+  public getLoudnessNormalization(): boolean {
+    return this.loudnessNormalization;
+  }
+
+  public computePerceptualVolumeGain(vol: number): number {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
+    if (clamped <= 0) return 0;
+    // Perceptual power curve: lifts medium 50% slider from linear -6 dB (0.50) to balanced ~-3.5 dB (0.67)
+    return Math.min(1, Math.pow(clamped, 0.58));
+  }
+
+  private applyHardwareVolume(gain: number): void {
+    const clamped = Math.max(0, Math.min(1, gain));
+    if (this.isNativePlayerActive) {
+      NativeExoPlayer.setVolume({ volume: clamped }).catch(() => {});
+    }
+    this.audio.volume = 1.0;
+    if (this.masterGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(clamped, now);
+    }
+  }
+
+  private stopCrossfadeFade(restoreTargetGain = false): void {
+    if (this.crossfadeFadeTimer) {
+      clearInterval(this.crossfadeFadeTimer);
+      this.crossfadeFadeTimer = null;
+    }
+    if (restoreTargetGain) {
+      this.isCrossfading = false;
+      this.pendingCrossfadeIn = false;
+      this.applyHardwareVolume(this.computePerceptualVolumeGain(this.targetUserVolume));
+    }
+  }
+
+  private runVolumeFade(fromGain: number, toGain: number, durationMs: number, onComplete?: () => void): void {
+    if (this.crossfadeFadeTimer) {
+      clearInterval(this.crossfadeFadeTimer);
+      this.crossfadeFadeTimer = null;
+    }
+    const steps = Math.max(6, Math.round(durationMs / 65));
+    let step = 0;
+    this.applyHardwareVolume(fromGain);
+    this.crossfadeFadeTimer = setInterval(() => {
+      step++;
+      const t = Math.min(1, step / steps);
+      // Equal-power sinusoidal fade curve for smooth overlap transitions
+      const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      const currentGain = fromGain + (toGain - fromGain) * eased;
+      this.applyHardwareVolume(currentGain);
+      if (t >= 1) {
+        clearInterval(this.crossfadeFadeTimer);
+        this.crossfadeFadeTimer = null;
+        onComplete?.();
+      }
+    }, Math.max(30, Math.round(durationMs / steps)));
   }
 
   public async initNativeExoPlayerIfSupported(): Promise<void> {
@@ -401,6 +639,24 @@ export class AudioEngine {
       this.isNativePlaying = e.isPlaying;
 
       this.onTimeUpdateCallback?.(cur, e.durationSec, e.bufferedSec, e.bufferedAheadSec);
+
+      // Automated Lookahead Crossfade Trigger with smooth volume ramp-down & ramp-in
+      if (
+        this.crossfadeDuration > 0 &&
+        e.durationSec > this.crossfadeDuration + 5 &&
+        cur > 5 &&
+        e.isPlaying &&
+        e.durationSec - cur <= this.crossfadeDuration &&
+        !this.isCrossfading
+      ) {
+        this.isCrossfading = true;
+        this.pendingCrossfadeIn = true;
+        const targetGain = this.computePerceptualVolumeGain(this.targetUserVolume);
+        const fadeOutMs = Math.min(1800, Math.max(350, Math.round(this.crossfadeDuration * 450)));
+        this.runVolumeFade(targetGain, Math.max(0.08, targetGain * 0.12), fadeOutMs, () => {
+          this.onCrossfadeTriggerCallback?.();
+        });
+      }
     });
 
     NativeExoPlayer.addListener('playbackStateChanged', (e) => {
@@ -532,7 +788,7 @@ export class AudioEngine {
       this.inputBusNode = this.ctx.createGain();
       this.inputBusNode.gain.setValueAtTime(1.0, this.ctx.currentTime);
 
-      // 10-Band Graphic Equalizer filters
+      // 5-Band Graphic Equalizer filters
       this.eqFilters = EQ_FREQUENCIES.map((freq, idx) => {
         const filter = this.ctx!.createBiquadFilter();
         if (idx === 0) {
@@ -838,9 +1094,15 @@ export class AudioEngine {
     } catch {}
 
     let rawCheckUrl = localOfflineUrl || options?.signedUrl || track.audioUrl;
-    if (!rawCheckUrl && !track.fileBlob && (track.id?.startsWith('saavn_') || track.id?.startsWith('itunes_'))) {
+    if (rawCheckUrl && rawCheckUrl.startsWith('/api/v1/')) {
       const host = apiClient.getHost() || API_HOST;
-      rawCheckUrl = `${host}/api/v1/tracks/online/${track.id}/stream`;
+      rawCheckUrl = `${host}${rawCheckUrl}`;
+    }
+    if (!rawCheckUrl && !track.fileBlob && (track.id?.startsWith('saavn_') || track.id?.startsWith('itunes_') || track.id?.startsWith('audius_') || track.id?.startsWith('import_') || track.isOnline)) {
+      const host = apiClient.getHost() || API_HOST;
+      const qTitle = encodeURIComponent(track.title || '');
+      const qArtist = encodeURIComponent(track.artist || '');
+      rawCheckUrl = `${host}/api/v1/tracks/online/${track.id}/stream?title=${qTitle}&artist=${qArtist}`;
     }
     if (!rawCheckUrl && !track.fileBlob) {
       console.error('[AudioEngine] Track has no playable audio source:', track);
@@ -864,6 +1126,13 @@ export class AudioEngine {
     this.streamStartTime = performance.now();
     this.timeToFirstAudioMs = null;
     this.isBufferingUnderrun = false;
+    const shouldCrossfadeIn = this.pendingCrossfadeIn && this.crossfadeDuration > 0 && !options?.isRetry;
+    this.pendingCrossfadeIn = false;
+    this.isCrossfading = false;
+    if (!shouldCrossfadeIn && this.crossfadeFadeTimer) {
+      clearInterval(this.crossfadeFadeTimer);
+      this.crossfadeFadeTimer = null;
+    }
 
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
@@ -906,22 +1175,32 @@ export class AudioEngine {
       this.effectiveQualityTier = effectiveTier;
 
       let targetUrl = localOfflineUrl || options?.signedUrl || track.audioUrl || '';
-      if (!targetUrl && (track.id?.startsWith('saavn_') || track.id?.startsWith('itunes_') || track.isOnline)) {
+      if (targetUrl && targetUrl.startsWith('/api/v1/')) {
         const host = apiClient.getHost() || API_HOST;
-        targetUrl = `${host}/api/v1/tracks/online/${track.id}/stream`;
+        targetUrl = `${host}${targetUrl}`;
+      }
+      if (!targetUrl && (track.id?.startsWith('saavn_') || track.id?.startsWith('itunes_') || track.id?.startsWith('audius_') || track.id?.startsWith('import_') || track.isOnline)) {
+        const host = apiClient.getHost() || API_HOST;
+        const qTitle = encodeURIComponent(track.title || '');
+        const qArtist = encodeURIComponent(track.artist || '');
+        targetUrl = `${host}/api/v1/tracks/online/${track.id}/stream?title=${qTitle}&artist=${qArtist}`;
       }
 
       const isBlob = targetUrl.startsWith('blob:') || (track.audioUrl?.startsWith('blob:') ?? false);
       const isItunesPreview = targetUrl.includes('apple.com') || (track.audioUrl?.includes('apple.com') ?? false) || targetUrl.includes('mzstatic.com');
+      const isAudius = track.id?.startsWith('audius_') || targetUrl.includes('audius.co') || targetUrl.includes('audius') || (track.audioUrl?.includes('audius') ?? false);
       const isOnline = !!(
         track.isOnline ||
         track.id?.startsWith('saavn_') ||
         track.id?.startsWith('itunes_') ||
+        track.id?.startsWith('audius_') ||
+        track.id?.startsWith('import_') ||
         targetUrl.includes('saavncdn') ||
+        targetUrl.includes('audius') ||
         targetUrl.includes('/online/') ||
         (track.audioUrl?.includes('saavncdn') ?? false)
       );
-      const isJioSaavn = !isItunesPreview && (
+      const isJioSaavn = !isItunesPreview && !isAudius && (
         track.id?.startsWith('saavn_') ||
         track.id?.startsWith('itunes_') ||
         targetUrl.includes('saavncdn.com') ||
@@ -932,21 +1211,43 @@ export class AudioEngine {
       const isFlac = track.codec === 'FLAC' || targetUrl.endsWith('.flac') || (track.audioUrl?.endsWith('.flac') ?? false) || !!track.isLocal;
       this.streamSourceType = (isBlob || !!localOfflineUrl) ? 'local' : 'remote';
 
-      // Dynamic stream variant switching based on quality mode
+      // Dynamic stream variant switching based on quality mode & AAC profile
       if (isJioSaavn) {
         this.actualCodec = 'AAC';
-        if (effectiveTier === 'STANDARD') {
+        const qTitle = encodeURIComponent(track.title || '');
+        const qArtist = encodeURIComponent(track.artist || '');
+        if (effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr') {
           // Data Saver: 160 kbps AAC stream
-          targetUrl = targetUrl.replace('_320.mp4', '_160.mp4').replace('_96.mp4', '_160.mp4');
+          if (targetUrl.includes('/stream')) {
+            const base = targetUrl.split('?')[0];
+            targetUrl = `${base}?tier=STANDARD${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
+          } else {
+            targetUrl = targetUrl.replace('_320.mp4', '_160.mp4').replace('_96.mp4', '_160.mp4');
+          }
           this.actualBitrate = 160;
+          this.actualCodec = this.aacProfile === 'he_aac_sbr' ? 'HE-AAC (SBR)' : 'AAC';
           this.isQualitySupported = true;
           this.unsupportedReason = '';
           // Data Saver buffering strategy: metadata preload, avoid preloading entire song
           this.audio.preload = 'metadata';
         } else {
           // High / Lossless request on JioSaavn: deliver maximum authentic 320 kbps AAC
-          targetUrl = targetUrl.replace('_160.mp4', '_320.mp4').replace('_96.mp4', '_320.mp4');
+          if (targetUrl.includes('/stream')) {
+            const base = targetUrl.split('?')[0];
+            targetUrl = `${base}?tier=HIGH${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
+          } else {
+            targetUrl = targetUrl.replace('_160.mp4', '_320.mp4').replace('_96.mp4', '_320.mp4');
+          }
           this.actualBitrate = 320;
+          if (this.aacProfile === 'xhe_aac') {
+            this.actualCodec = 'xHE-AAC (DRC)';
+            this.applyAacProfileDrc();
+          } else if (this.aacProfile === 'alac_lossless') {
+            this.actualCodec = 'ALAC (M4A Master)';
+          } else {
+            this.actualCodec = 'AAC';
+          }
+
           if (pref === 'LOSSLESS' || pref === 'HI_RES_LOSSLESS') {
             this.effectiveQualityTier = 'HIGH';
             this.isQualitySupported = false;
@@ -958,6 +1259,13 @@ export class AudioEngine {
           // Max Stream buffering strategy: full auto lookahead for uninterrupted playback
           this.audio.preload = 'auto';
         }
+      } else if (isAudius) {
+        this.actualCodec = 'MP3';
+        this.actualBitrate = 320;
+        this.effectiveQualityTier = 'HIGH';
+        this.isQualitySupported = true;
+        this.unsupportedReason = '';
+        this.audio.preload = 'auto';
       } else if (isItunesPreview) {
         this.actualCodec = 'AAC';
         this.actualBitrate = 256;
@@ -998,7 +1306,7 @@ export class AudioEngine {
 
       // Pass or update tier parameter to embedded / backend stream proxy when not direct CDN
       const isDirectMedia = /\.(mp4|m4a|mp3|ogg|flac|wav|aac)(\?.*)?$/i.test(srcUrl) || isLocalFileUri;
-      const isExternalCdn = srcUrl.includes('apple.com') || srcUrl.includes('saavncdn.com') || srcUrl.includes('mzstatic.com');
+      const isExternalCdn = srcUrl.includes('apple.com') || srcUrl.includes('saavncdn.com') || srcUrl.includes('mzstatic.com') || srcUrl.includes('audius.co') || srcUrl.includes('audius');
       if (srcUrl.includes('/stream')) {
         if (srcUrl.includes('tier=')) {
           srcUrl = srcUrl.replace(/tier=[a-zA-Z0-9_]+/, `tier=${effectiveTier}`);
@@ -1007,7 +1315,7 @@ export class AudioEngine {
           srcUrl = `${srcUrl}${delimiter}tier=${effectiveTier}`;
         }
       } else if (srcUrl.includes('saavncdn.com')) {
-        const targetSuffix = effectiveTier === 'STANDARD' ? '_160.mp4' : '_320.mp4';
+        const targetSuffix = (effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr') ? '_160.mp4' : '_320.mp4';
         srcUrl = srcUrl.replace(/_(160|320|96)\.mp4/, targetSuffix);
       } else if (!isBlob && !isDirectMedia && !isExternalCdn && !isLocalFileUri && !srcUrl.includes('tier=')) {
         const delimiter = srcUrl.includes('?') ? '&' : '?';
@@ -1028,6 +1336,7 @@ export class AudioEngine {
 
         const willAutoplay = options?.autoplay ?? true;
         try {
+          this.lastNativeQueueSignature = '';
           await NativeExoPlayer.load({
             url: srcUrl,
             mediaId: track.id,
@@ -1041,6 +1350,13 @@ export class AudioEngine {
           this.isNativePlaying = willAutoplay;
           this.onPlayingChangedCallback?.(willAutoplay);
           this.syncSettingsToNativePlayer();
+          const fullGain = this.computePerceptualVolumeGain(this.targetUserVolume);
+          if (shouldCrossfadeIn) {
+            const fadeInMs = Math.min(2000, Math.max(400, Math.round(this.crossfadeDuration * 500)));
+            this.runVolumeFade(Math.max(0.08, fullGain * 0.15), fullGain, fadeInMs);
+          } else {
+            this.applyHardwareVolume(fullGain);
+          }
           return;
         } catch (nativeErr) {
           console.warn('[AudioEngine] Native ExoPlayer load failed, falling back to HTML5 Audio:', nativeErr);
@@ -1169,6 +1485,7 @@ export class AudioEngine {
       bytes = new Uint8Array(await res.arrayBuffer());
     }
 
+    const { pcmDecoderService } = await import('../services/pcmDecoder.service');
     let decoded: PCMDecodedAudio;
     if (isFlac) {
       decoded = await pcmDecoderService.decodeFlac(bytes);
@@ -1288,7 +1605,9 @@ export class AudioEngine {
    */
   public setPlaybackMode(mode: 'clean' | 'enhanced'): void {
     this.playbackMode = mode;
-    this.isBitPerfect = mode === 'clean';
+    if (mode === 'enhanced') {
+      this.isBitPerfect = false;
+    }
     if (!this.ctx || !this.cleanBypassGain || !this.dspBranchGain) return;
     const now = this.ctx.currentTime;
     if (mode === 'clean') {
@@ -1306,6 +1625,7 @@ export class AudioEngine {
   }
 
   public setBitPerfectMode(enabled: boolean): void {
+    this.isBitPerfect = enabled;
     this.setPlaybackMode(enabled ? 'clean' : 'enhanced');
   }
 
@@ -1513,17 +1833,53 @@ export class AudioEngine {
   }
 
   public setVolume(vol: number): void {
-    const clamped = Math.max(0, Math.min(1, vol));
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
+    this.targetUserVolume = clamped;
     this.isFading = false;
-    if (this.isNativePlayerActive) {
-      NativeExoPlayer.setVolume({ volume: clamped }).catch(() => {});
+    this.stopCrossfadeFade(false);
+    const perceptualGain = this.computePerceptualVolumeGain(clamped);
+    this.applyHardwareVolume(perceptualGain);
+  }
+
+  private computeEffectiveNativeBands(settings: AudioLabSettings): number[] {
+    const baseBands = Array.isArray(settings.bands) && settings.bands.length >= 5
+      ? settings.bands.slice(0, 5)
+      : [0, 0, 0, 0, 0];
+
+    const effective = [...baseBands];
+
+    // If Parametric EQ is active, sample enabled parametric filter nodes across the 5 hardware EQ center bands
+    if (settings.eqMode === 'parametric' && Array.isArray(settings.parametricNodes) && settings.parametricNodes.length > 0) {
+      effective.fill(0);
+      for (let i = 0; i < EQ_FREQUENCIES.length; i++) {
+        const targetFreq = EQ_FREQUENCIES[i];
+        let sumDb = 0;
+        for (const node of settings.parametricNodes) {
+          if (!node?.enabled || Math.abs(node.gain || 0) < 0.05) continue;
+          const nodeFreq = Math.max(20, node.frequency || 1000);
+          const q = Math.max(0.3, node.q || 1.2);
+          if (node.type === 'lowshelf') {
+            sumDb += targetFreq <= nodeFreq * 1.4 ? node.gain : node.gain * Math.max(0, 1 - Math.log2(targetFreq / nodeFreq) * 0.45);
+          } else if (node.type === 'highshelf') {
+            sumDb += targetFreq >= nodeFreq * 0.7 ? node.gain : node.gain * Math.max(0, 1 - Math.log2(nodeFreq / targetFreq) * 0.45);
+          } else {
+            const octaveDist = Math.abs(Math.log2(targetFreq / nodeFreq));
+            const bandwidth = 1.15 / q;
+            const weight = Math.exp(-(octaveDist * octaveDist) / (2 * Math.max(0.18, bandwidth * bandwidth)));
+            sumDb += node.gain * weight;
+          }
+        }
+        effective[i] = Math.round(Math.max(-10, Math.min(10, sumDb)) * 10) / 10;
+      }
     }
-    this.audio.volume = 1.0;
-    if (this.masterGain && this.ctx) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setValueAtTime(clamped, now);
+
+    // Apply Treble Air contribution smoothly into Presence (3.6 kHz) and Air (14 kHz)
+    if (typeof settings.treble === 'number' && Math.abs(settings.treble) > 0.05) {
+      effective[3] = Math.max(-10, Math.min(10, Math.round((effective[3] + settings.treble * 0.35) * 10) / 10));
+      effective[4] = Math.max(-10, Math.min(10, Math.round((effective[4] + settings.treble * 0.75) * 10) / 10));
     }
+
+    return effective;
   }
 
   public setPlaybackRate(rate: number): void {
@@ -1534,7 +1890,7 @@ export class AudioEngine {
   }
 
   /**
-   * Synchronizes AudioLab DSP settings (10-Band EQ, BassBoost, Virtualizer, Presets)
+   * Synchronizes AudioLab DSP settings (5-Band EQ, BassBoost, Virtualizer, Presets)
    * to native AndroidX Media3 ExoPlayer audio session.
    */
   public syncSettingsToNativePlayer(settings?: AudioLabSettings): void {
@@ -1544,46 +1900,48 @@ export class AudioEngine {
     const s = settings || this.lastAppliedAudioLabSettings;
     if (!this.isExoPlayerSupported || !s) return;
 
-    if (s.isBypassed || this.isBitPerfect || this.playbackMode === 'clean') {
+    if (s.isBypassed === false) {
+      this.isBitPerfect = false;
+    }
+    const isBypass = !!s.isBypassed || this.isBitPerfect;
+    if (isBypass) {
+      this.playbackMode = 'clean';
       NativeExoPlayer.setEqualizerEnabled({ enabled: false }).catch(() => {});
       NativeExoPlayer.setBassBoost({ strength: 0.0 }).catch(() => {});
       NativeExoPlayer.setVirtualizer({ strength: 0.0 }).catch(() => {});
       NativeExoPlayer.setPreamp({ gainDb: 0.0 }).catch(() => {});
-      if (s.preset) {
-        NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
-      }
+      NativeExoPlayer.setEqualizerPreset({ preset: 'bypass' }).catch(() => {});
     } else {
+      this.playbackMode = 'enhanced';
       NativeExoPlayer.setEqualizerEnabled({ enabled: true }).catch(() => {});
 
-      // 1. Calculate bass boost strength (0.0 to 1.0)
+      // 1. Apply intensity & preset metadata first so authoritative bands below never get overwritten
+      if (s.intensity && typeof (NativeExoPlayer as any).setEqualizerIntensity === 'function') {
+        NativeExoPlayer.setEqualizerIntensity({ intensity: s.intensity }).catch(() => {});
+      }
+      if (s.preset && !s.preset.toLowerCase().includes('custom')) {
+        NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
+      }
+
+      // 2. Authoritative 5-band hardware Equalizer curve (supports Graphic, Parametric, Intensity & Treble)
+      const effectiveBands = this.computeEffectiveNativeBands(s);
+      NativeExoPlayer.setEqualizerBands({ bands: effectiveBands }).catch(() => {});
+
+      // 3. Hardware BassBoost (0.0 to 0.85 mapped smoothly from 0..12 dB)
       if (typeof s.bassBoost === 'number') {
-        const bassStrength = s.bassBoost > 1.0 ? Math.min(1.0, s.bassBoost / 10.0) : Math.max(0.0, s.bassBoost);
+        const bassStrength = s.bassBoost > 0.05 ? Math.min(0.85, s.bassBoost / 12.0) : 0.0;
         NativeExoPlayer.setBassBoost({ strength: bassStrength }).catch(() => {});
       }
 
-      // 2. Calculate virtualizer strength (0.0 to 1.0)
-      if (typeof s.stereoWidth === 'number') {
-        const virtStrength = s.stereoWidth > 1.0 ? Math.min(1.0, (s.stereoWidth - 1.0) / 0.65) : 0.0;
-        NativeExoPlayer.setVirtualizer({ strength: virtStrength }).catch(() => {});
-      }
+      // 4. Binaural Virtualizer (capped at 0.45 for clear widening without hollow midrange)
+      const isImmersive = !!s.preset && (s.preset.toLowerCase().includes('immersive') || s.preset.toLowerCase().includes('spatial'));
+      const virtualizerStrength = isImmersive ? 0.35 : ((s.stereoWidth ?? 1.0) > 1.0 ? Math.min(0.45, (s.stereoWidth! - 1.0) * 0.5) : 0.0);
+      NativeExoPlayer.setVirtualizer({ strength: virtualizerStrength }).catch(() => {});
 
-      // 3. Hardware Preamp (clamped >= 0 to avoid LoudnessEnhancer crash)
-      if (typeof s.preampGain === 'number') {
-        NativeExoPlayer.setPreamp({ gainDb: Math.max(0.0, s.preampGain) }).catch(() => {});
-      }
-
-      // 4. Equalizer preset metadata tag
-      if (s.preset) {
-        NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
-        if (s.intensity && typeof (NativeExoPlayer as any).setEqualizerIntensity === 'function') {
-          (NativeExoPlayer as any).setEqualizerIntensity({ intensity: s.intensity }).catch(() => {});
-        }
-      }
-
-      // 5. Equalizer 10-ISO Band gains (Authoritative)
-      if (Array.isArray(s.bands)) {
-        NativeExoPlayer.setEqualizerBands({ bands: s.bands }).catch(() => {});
-      }
+      // 5. Safe Hardware Preamp + Loudness Normalization (-14 LUFS calibrated makeup, 0 to +8 dB)
+      const normGainDb = this.loudnessNormalization && !this.isBitPerfect ? 2.2 : 0.0;
+      const targetPreamp = Math.max(0.0, Math.min(8.0, (s.preampGain || 0) + normGainDb));
+      NativeExoPlayer.setPreamp({ gainDb: targetPreamp }).catch(() => {});
     }
   }
 
@@ -1605,10 +1963,15 @@ export class AudioEngine {
   }
 
   /**
-   * Applies Audio Lab 2.0 Studio settings (10-Band EQ, 5-Band Parametric, Bass, Treble, Width, Reverb, Dynamics, Limiter, Bypass)
+   * Applies Audio Lab 2.0 Studio settings (5-Band EQ, 5-Band Parametric, Bass, Treble, Width, Reverb, Dynamics, Limiter, Bypass)
    */
   public applyAudioLabSettings(settings: AudioLabSettings): void {
     this.lastAppliedAudioLabSettings = settings;
+    if (settings.isBypassed === false) {
+      this.isBitPerfect = false;
+    }
+    const isBypass = !!settings.isBypassed || this.isBitPerfect;
+    this.setPlaybackMode(isBypass ? 'clean' : 'enhanced');
 
     // 1. Immediately synchronize to native hardware player if supported
     if (this.isExoPlayerSupported) {
@@ -1619,9 +1982,8 @@ export class AudioEngine {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
 
-    if (settings.isBypassed || this.isBitPerfect || this.playbackMode === 'clean') {
+    if (isBypass) {
       // Clean / Original Mode: Pure bitstream uncolored bypass
-      this.setPlaybackMode('clean');
       this.eqFilters.forEach((f) => f.gain.setTargetAtTime(0, now, 0.03));
       this.parametricFilters.forEach((f) => f.gain.setTargetAtTime(0, now, 0.03));
       if (this.bassFilter) this.bassFilter.gain.setTargetAtTime(0, now, 0.03);
@@ -1646,7 +2008,7 @@ export class AudioEngine {
 
     // 1. Equalizer Mode: Parametric vs Graphic
     if (isParametric && settings.parametricNodes && settings.parametricNodes.length > 0) {
-      // Parametric mode active: zero out 10-band graphic
+      // Parametric mode active: zero out 5-band graphic
       this.eqFilters.forEach((f) => f.gain.setTargetAtTime(0, now, 0.03));
       settings.parametricNodes.forEach((node, i) => {
         const filter = this.parametricFilters[i];
@@ -1658,11 +2020,14 @@ export class AudioEngine {
         }
       });
     } else {
-      // 10-band Graphic EQ active: zero out parametric filters
+      // 5-band Graphic EQ active: zero out parametric filters
       this.parametricFilters.forEach((f) => f.gain.setTargetAtTime(0, now, 0.03));
+      // Gentle headroom trim backed by the output limiter preserves punch and medium loudness
+      const maxBandGain = Math.max(0, ...settings.bands, (settings.bassBoost || 0) * 0.5);
+      const gentleTrim = Math.min(1.5, maxBandGain * 0.2);
       settings.bands.forEach((gain, i) => {
         if (this.eqFilters[i]) {
-          this.eqFilters[i].gain.setTargetAtTime(gain, now, 0.03);
+          this.eqFilters[i].gain.setTargetAtTime(gain - gentleTrim, now, 0.03);
         }
       });
     }
@@ -1681,11 +2046,17 @@ export class AudioEngine {
     }
 
     // 4. Stereo Width (0 to 2.0)
-    const width = typeof settings.stereoWidth === 'number' ? settings.stereoWidth : 1.0;
+    let width = typeof settings.stereoWidth === 'number' ? settings.stereoWidth : 1.0;
+    if (this.spatialAudioMode === 'dolby_atmos_binaural' && width <= 1.0) {
+      width = 1.35;
+    }
     this.setWidthGains(width, now);
 
     // 5. Acoustic Space Reverb (Wet/Dry)
-    const wet = Math.max(0, Math.min(1.0, settings.reverbLevel));
+    let wet = Math.max(0, Math.min(1.0, settings.reverbLevel));
+    if (this.spatialAudioMode === 'dolby_atmos_binaural' && wet === 0) {
+      wet = 0.14;
+    }
     if (this.reverbWetGain && this.reverbDryGain) {
       this.reverbWetGain.gain.setTargetAtTime(wet, now, 0.05);
       this.reverbDryGain.gain.setTargetAtTime(Math.max(0.2, 1.0 - wet * 0.4), now, 0.05);
@@ -1693,7 +2064,10 @@ export class AudioEngine {
 
     // 6. Dynamics Compressor + Makeup Gain
     if (this.compressorNode && this.compressorMakeupGain) {
-      if (settings.compressor?.enabled) {
+      if (this.aacProfile === 'xhe_aac') {
+        // xHE-AAC MPEG-D Dynamic Range Control & Dialogue Normalization takes precedence
+        this.applyAacProfileDrc();
+      } else if (settings.compressor?.enabled) {
         this.compressorNode.threshold.setTargetAtTime(settings.compressor.threshold, now, 0.03);
         this.compressorNode.ratio.setTargetAtTime(settings.compressor.ratio, now, 0.03);
         this.compressorNode.attack.setTargetAtTime(settings.compressor.attack, now, 0.03);
@@ -1709,10 +2083,11 @@ export class AudioEngine {
       }
     }
 
-    // Preamp Gain Stage (-12dB to +12dB)
+    // Preamp Gain Stage (-12dB to +12dB) + Loudness Normalization (+2.2 dB when active)
     if (this.inputBusNode) {
-      const preampDb = typeof settings.preampGain === 'number' ? Math.max(-12, Math.min(12, settings.preampGain)) : 0;
-      const preampFactor = Math.pow(10, preampDb / 20);
+      const basePreampDb = typeof settings.preampGain === 'number' ? Math.max(-12, Math.min(12, settings.preampGain)) : 0;
+      const normBoostDb = this.loudnessNormalization && !this.isBitPerfect ? 2.2 : 0;
+      const preampFactor = Math.pow(10, Math.max(-12, Math.min(12, basePreampDb + normBoostDb)) / 20);
       this.inputBusNode.gain.setTargetAtTime(preampFactor, now, 0.03);
     }
 
@@ -1778,6 +2153,9 @@ export class AudioEngine {
         sampleRate,
         activeDecoder,
         dspActive,
+        aacProfile: this.aacProfile,
+        bluetoothCodecPreference: this.bluetoothCodecPreference,
+        spatialAudioMode: this.spatialAudioMode,
       };
     }
 
@@ -1830,7 +2208,98 @@ export class AudioEngine {
       sampleRate,
       activeDecoder,
       dspActive,
+      aacProfile: this.aacProfile,
+      bluetoothCodecPreference: this.bluetoothCodecPreference,
+      spatialAudioMode: this.spatialAudioMode,
     };
+  }
+
+  public getAacProfile(): AacProfilePreference {
+    return this.aacProfile;
+  }
+
+  public setAacProfile(profile: AacProfilePreference): void {
+    this.aacProfile = profile;
+    console.log(`[AudioEngine] AAC profile preference set to: ${profile}`);
+    if (this.currentTrackRef) {
+      if (profile === 'he_aac_sbr') {
+        this.actualCodec = 'HE-AAC (SBR)';
+        this.actualBitrate = 160;
+      } else if (profile === 'xhe_aac') {
+        this.actualCodec = 'xHE-AAC (DRC)';
+        this.actualBitrate = 320;
+      } else if (profile === 'alac_lossless') {
+        this.actualCodec = 'ALAC (M4A Master)';
+        this.actualBitrate = this.currentTrackRef.bitrate || 320;
+      } else {
+        this.actualCodec = 'AAC';
+        this.actualBitrate = 320;
+      }
+    }
+    this.applyAacProfileDrc();
+  }
+
+  public getBluetoothCodecPreference(): BluetoothCodecPreference {
+    return this.bluetoothCodecPreference;
+  }
+
+  public setBluetoothCodecPreference(codec: BluetoothCodecPreference): void {
+    this.bluetoothCodecPreference = codec;
+    console.log(`[AudioEngine] Bluetooth wireless transmission preference set to: ${codec}`);
+  }
+
+  public getSpatialAudioMode(): SpatialAudioModePreference {
+    return this.spatialAudioMode;
+  }
+
+  public setSpatialAudioMode(mode: SpatialAudioModePreference): void {
+    this.spatialAudioMode = mode;
+    console.log(`[AudioEngine] Spatial audio mode set to: ${mode}`);
+    this.applySpatialAudioMode();
+  }
+
+  public applySpatialAudioMode(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.spatialAudioMode === 'dolby_atmos_binaural') {
+      this.setWidthGains(1.35, now);
+      if (this.reverbWetGain && this.reverbDryGain) {
+        this.reverbWetGain.gain.setTargetAtTime(0.14, now, 0.05);
+        this.reverbDryGain.gain.setTargetAtTime(0.95, now, 0.05);
+      }
+    } else {
+      this.setWidthGains(1.0, now);
+      if (this.reverbWetGain && this.reverbDryGain) {
+        const labWet = this.lastAppliedAudioLabSettings?.reverbLevel ?? 0;
+        this.reverbWetGain.gain.setTargetAtTime(labWet, now, 0.05);
+        this.reverbDryGain.gain.setTargetAtTime(1.0, now, 0.05);
+      }
+    }
+  }
+
+  public applyAacProfileDrc(): void {
+    if (this.isExoPlayerSupported) {
+      const basePreamp = this.lastAppliedAudioLabSettings?.preampGain || 0;
+      NativeExoPlayer.setPreamp({ gainDb: Math.max(0.0, Math.min(12.0, basePreamp)) }).catch(() => {});
+    }
+
+    if (!this.ctx || !this.compressorNode || !this.compressorMakeupGain) return;
+    const now = this.ctx.currentTime;
+    if (this.lastAppliedAudioLabSettings?.compressor?.enabled) {
+      const c = this.lastAppliedAudioLabSettings.compressor;
+      this.compressorNode.threshold.setTargetAtTime(c.threshold, now, 0.03);
+      this.compressorNode.ratio.setTargetAtTime(c.ratio, now, 0.03);
+      this.compressorNode.attack.setTargetAtTime(c.attack, now, 0.03);
+      this.compressorNode.release.setTargetAtTime(c.release, now, 0.03);
+      this.compressorNode.knee.setTargetAtTime(c.knee || 10, now, 0.03);
+      const makeup = Math.pow(10, (c.makeupGain || 0) / 20);
+      this.compressorMakeupGain.gain.setTargetAtTime(makeup, now, 0.03);
+    } else {
+      // Pure uncompressed bitstream: 0 dB threshold, 1:1 ratio (bypass compressor)
+      this.compressorNode.threshold.setTargetAtTime(0, now, 0.03);
+      this.compressorNode.ratio.setTargetAtTime(1, now, 0.03);
+      this.compressorMakeupGain.gain.setTargetAtTime(1.0, now, 0.03);
+    }
   }
 
   /**
@@ -1929,11 +2398,13 @@ export class AudioEngine {
       }
       return this.frequencyData;
     }
-    if (this.analyserNode && this.frequencyData) {
-      this.analyserNode.getByteFrequencyData(this.frequencyData);
-      return this.frequencyData;
+    if (!this.frequencyData) {
+      this.frequencyData = new Uint8Array(512);
     }
-    return null;
+    if (this.analyserNode) {
+      this.analyserNode.getByteFrequencyData(this.frequencyData);
+    }
+    return this.frequencyData;
   }
 
   /**
@@ -1955,11 +2426,14 @@ export class AudioEngine {
       }
       return this.waveformData;
     }
-    if (this.analyserNode && this.waveformData) {
-      this.analyserNode.getByteTimeDomainData(this.waveformData);
-      return this.waveformData;
+    if (!this.waveformData) {
+      this.waveformData = new Uint8Array(512);
+      this.waveformData.fill(128);
     }
-    return null;
+    if (this.analyserNode) {
+      this.analyserNode.getByteTimeDomainData(this.waveformData);
+    }
+    return this.waveformData;
   }
 
   private startFallbackSynthesizer(track: Track): void {

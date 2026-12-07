@@ -90,7 +90,7 @@ export const FEATURE_FLAG_REGISTRY: Record<FeatureFlagKey, FeatureFlagMeta> = {
   audioLab: {
     key: 'audioLab',
     name: 'Audio Lab',
-    description: 'Acoustic laboratory with 64-bit DSP, 10-band Graphic & Parametric EQ, and real-time spectrum analysis.',
+    description: 'Acoustic laboratory with 64-bit DSP, 5-band Graphic & Parametric EQ, and real-time spectrum analysis.',
     defaultEnabled: true,
     category: 'dsp',
   },

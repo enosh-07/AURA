@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { useSearchHistoryStore } from '../src/stores/useSearchHistoryStore';
-import { apiClient } from '../src/services/apiClient';
 import * as idbKeyval from 'idb-keyval';
 
-const mockStorage = new Map<string, any>();
+const mockStorage = vi.hoisted(() => new Map<string, any>());
 
 vi.mock('idb-keyval', () => ({
   get: vi.fn(async (key: string) => mockStorage.get(key)),
@@ -15,6 +13,9 @@ vi.mock('idb-keyval', () => ({
   }),
   keys: vi.fn(async () => Array.from(mockStorage.keys())),
 }));
+
+import { useSearchHistoryStore } from '../src/stores/useSearchHistoryStore';
+import { apiClient } from '../src/services/apiClient';
 
 describe('AURA Search History & Verified Artist Discography', () => {
   beforeEach(() => {

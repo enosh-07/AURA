@@ -307,10 +307,33 @@ async function loadRecord(id: string): Promise<DownloadRecord | null> {
 async function saveRecord(record: DownloadRecord): Promise<void> {
   await idbSet(toKey(record.id), record);
   notify(record);
+
+  // Dual-write: Always sync complete downloads to Native SQLite dev.db
+  if (record.status === 'complete' && record.destination === 'aura') {
+    try {
+      await apiClient.saveDownloadRecord({
+        trackId: record.trackId,
+        localPath: record.localPath,
+        fileSizeBytes: record.fileSizeBytes,
+        codec: record.codec || 'AAC',
+        bitrate: (record.track as any)?.bitrate || 320,
+        qualityTier: record.qualityTier || 'HIGH',
+        track: record.track,
+      });
+    } catch (e) {
+      console.warn('[DownloadManager] Failed syncing download to native SQLite:', e);
+    }
+  }
 }
 
 async function deleteRecord(id: string): Promise<void> {
   await idbDel(toKey(id));
+  const trackId = id.replace(/_(aura|pc|phone)$/, '');
+  try {
+    await apiClient.deleteDownloadRecord(trackId);
+  } catch (e) {
+    console.warn('[DownloadManager] Failed deleting download from native SQLite:', e);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -679,10 +702,53 @@ export const DownloadManager = {
   },
 
   async getAllDownloads(): Promise<DownloadRecord[]> {
-    const allKeys = (await idbKeys()) as string[];
-    const downloadKeys = allKeys.filter((k) => String(k).startsWith(IDB_PREFIX));
-    const records = await Promise.all(downloadKeys.map((k) => idbGet<DownloadRecord>(k)));
-    return (records.filter(Boolean) as DownloadRecord[]).sort(
+    let idbRecords: DownloadRecord[] = [];
+    try {
+      const allKeys = (await idbKeys()) as string[];
+      const downloadKeys = allKeys.filter((k) => String(k).startsWith(IDB_PREFIX));
+      const records = await Promise.all(downloadKeys.map((k) => idbGet<DownloadRecord>(k)));
+      idbRecords = (records.filter(Boolean) as DownloadRecord[]);
+    } catch {}
+
+    // Hydrate from Native SQLite dev.db (immune to WebView cache clears and APK updates)
+    try {
+      const nativeDownloads = await apiClient.getDownloads();
+      if (Array.isArray(nativeDownloads) && nativeDownloads.length > 0) {
+        const idbMap = new Map<string, DownloadRecord>();
+        for (const r of idbRecords) idbMap.set(r.trackId, r);
+
+        for (const nd of nativeDownloads) {
+          if (!idbMap.has(nd.trackId)) {
+            const reconstructed: DownloadRecord = {
+              id: `${nd.trackId}_aura`,
+              trackId: nd.trackId,
+              trackTitle: nd.trackTitle || nd.track?.title || 'Downloaded Track',
+              trackArtist: nd.trackArtist || nd.track?.artist || 'Unknown Artist',
+              album: nd.track?.album || '',
+              artwork: nd.artwork || nd.track?.artwork || '',
+              duration: nd.duration || nd.track?.duration || 0,
+              codec: nd.codec || 'AAC',
+              qualityTier: nd.qualityTier || 'HIGH',
+              destination: 'aura',
+              status: 'complete',
+              progress: 1.0,
+              localPath: nd.localPath,
+              fileSizeBytes: nd.fileSizeBytes || 0,
+              downloadedAt: nd.downloadedAt || Date.now(),
+              provider: nd.trackId.startsWith('saavn_') ? 'jiosaavn' : nd.trackId.startsWith('itunes_') ? 'itunes' : 'local',
+              track: nd.track,
+            };
+            idbRecords.push(reconstructed);
+            // Re-seed IDB
+            idbSet(toKey(reconstructed.id), reconstructed).catch(() => {});
+          }
+        }
+      }
+    } catch (sqliteErr) {
+      console.warn('[DownloadManager] Failed reading downloads from native SQLite:', sqliteErr);
+    }
+
+    return idbRecords.sort(
       (a, b) => b.downloadedAt - a.downloadedAt
     );
   },

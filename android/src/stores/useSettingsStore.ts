@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { useUIStore } from './useUIStore';
-import { VisualizerMode } from '../types/audio';
+import { audioEngine } from '../audio/AudioEngine';
+import {
+  VisualizerMode,
+  AacProfilePreference,
+  BluetoothCodecPreference,
+  SpatialAudioModePreference,
+} from '../types/audio';
 
 export type SettingsCategory =
   | 'general'
@@ -14,7 +20,19 @@ export type SettingsCategory =
 
 export type ThemePreset = 'amoled-black' | 'midnight-purple' | 'ocean-blue' | 'emerald' | 'sunset';
 export type ThemeMode = 'dynamic' | 'preset';
-export type ArtworkPresentationMode = 'full' | 'balanced' | 'compact';
+export type ArtworkPresentationMode = 'edge' | 'full' | 'balanced' | 'compact' | 'jewel_case' | 'vinyl';
+
+export interface AudioPreferences {
+  aacProfile: AacProfilePreference;
+  bluetoothCodecPreference: BluetoothCodecPreference;
+  spatialAudioMode: SpatialAudioModePreference;
+}
+
+export interface PlaybackPreferences {
+  gaplessEnabled: boolean;
+  crossfadeDuration: number; // 0 = Pure Gapless, 1-12s = DJ Crossfade
+  loudnessNormalization: boolean;
+}
 
 export interface GeneralPreferences {
   defaultLandingView: 'home' | 'library' | 'studio' | 'search';
@@ -33,9 +51,13 @@ export interface AppearancePreferences {
   dynamicArtworkBg: boolean;
   liveVisualEffects: boolean;
   reducedMotion: boolean;
+  oledMode: boolean;
   visualizerMode: VisualizerMode;
   visualizerIntensity: number;
   nowPlayingArtworkMode: ArtworkPresentationMode;
+  dynamicIslandEnabled: boolean;
+  dynamicIslandPosition: 'center' | 'left' | 'right';
+  dynamicIslandAutoExpand: boolean;
 }
 
 export interface LibraryPreferences {
@@ -56,6 +78,8 @@ interface SettingsStoreState {
   appearance: AppearancePreferences;
   library: LibraryPreferences;
   gestures: GesturePreferences;
+  audio: AudioPreferences;
+  playback: PlaybackPreferences;
   lastSavedTimestamp: number | null;
 
   // Actions
@@ -63,13 +87,22 @@ interface SettingsStoreState {
   setSearchQuery: (query: string) => void;
   updateGeneral: (updates: Partial<GeneralPreferences>) => void;
   updateAppearance: (updates: Partial<AppearancePreferences>) => void;
+  setOledMode: (enabled: boolean) => void;
   setNowPlayingArtworkMode: (mode: ArtworkPresentationMode) => void;
   updateLibrary: (updates: Partial<LibraryPreferences>) => void;
   updateGestures: (updates: Partial<GesturePreferences>) => void;
+  updateAudio: (updates: Partial<AudioPreferences>) => void;
+  updatePlayback: (updates: Partial<PlaybackPreferences>) => void;
   resetAllSettings: () => void;
 }
 
 const STORAGE_KEY = 'aura_settings_preferences_v2';
+
+const DEFAULT_AUDIO: AudioPreferences = {
+  aacProfile: 'aac_lc',
+  bluetoothCodecPreference: 'auto',
+  spatialAudioMode: 'stereo',
+};
 
 const DEFAULT_GENERAL: GeneralPreferences = {
   defaultLandingView: 'home',
@@ -88,9 +121,13 @@ const DEFAULT_APPEARANCE: AppearancePreferences = {
   dynamicArtworkBg: true,
   liveVisualEffects: true,
   reducedMotion: false,
+  oledMode: false,
   visualizerMode: 'bars',
   visualizerIntensity: 1.0,
   nowPlayingArtworkMode: 'balanced',
+  dynamicIslandEnabled: true,
+  dynamicIslandPosition: 'center',
+  dynamicIslandAutoExpand: true,
 };
 
 const DEFAULT_LIBRARY: LibraryPreferences = {
@@ -104,29 +141,42 @@ const DEFAULT_GESTURES: GesturePreferences = {
   doubleTapSeek: true,
 };
 
+const DEFAULT_PLAYBACK: PlaybackPreferences = {
+  gaplessEnabled: true,
+  crossfadeDuration: 0,
+  loudnessNormalization: true,
+};
+
 function loadStoredPreferences(): {
   general: GeneralPreferences;
   appearance: AppearancePreferences;
   library: LibraryPreferences;
   gestures: GesturePreferences;
+  audio: AudioPreferences;
+  playback: PlaybackPreferences;
 } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return {
+      const result = {
         general: { ...DEFAULT_GENERAL, ...(parsed.general || {}) },
         appearance: { ...DEFAULT_APPEARANCE, ...(parsed.appearance || {}) },
         library: { ...DEFAULT_LIBRARY, ...(parsed.library || {}) },
         gestures: { ...DEFAULT_GESTURES, ...(parsed.gestures || {}) },
+        audio: { ...DEFAULT_AUDIO, ...(parsed.audio || {}) },
+        playback: { ...DEFAULT_PLAYBACK, ...(parsed.playback || {}) },
       };
+      return result;
     }
-  } catch {}
+  } catch { }
   return {
     general: DEFAULT_GENERAL,
     appearance: DEFAULT_APPEARANCE,
     library: DEFAULT_LIBRARY,
     gestures: DEFAULT_GESTURES,
+    audio: DEFAULT_AUDIO,
+    playback: DEFAULT_PLAYBACK,
   };
 }
 
@@ -135,10 +185,12 @@ function persistPreferences(state: {
   appearance: AppearancePreferences;
   library: LibraryPreferences;
   gestures: GesturePreferences;
+  audio: AudioPreferences;
+  playback: PlaybackPreferences;
 }) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {}
+  } catch { }
 }
 
 const initialPrefs = loadStoredPreferences();
@@ -150,6 +202,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   appearance: initialPrefs.appearance,
   library: initialPrefs.library,
   gestures: initialPrefs.gestures,
+  audio: initialPrefs.audio,
+  playback: initialPrefs.playback,
   lastSavedTimestamp: null,
 
   setActiveCategory: (cat) => set({ activeCategory: cat }),
@@ -163,6 +217,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         appearance: state.appearance,
         library: state.library,
         gestures: state.gestures,
+        audio: state.audio,
+        playback: state.playback,
       };
       persistPreferences(nextState);
 
@@ -183,6 +239,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         appearance: newAppearance,
         library: state.library,
         gestures: state.gestures,
+        audio: state.audio,
+        playback: state.playback,
       };
       persistPreferences(nextState);
 
@@ -208,6 +266,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     get().updateAppearance({ nowPlayingArtworkMode: mode });
   },
 
+  setOledMode: (enabled: boolean) => {
+    get().updateAppearance({ oledMode: enabled });
+  },
+
   updateLibrary: (updates) => {
     set((state) => {
       const newLibrary = { ...state.library, ...updates };
@@ -216,6 +278,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         appearance: state.appearance,
         library: newLibrary,
         gestures: state.gestures,
+        audio: state.audio,
+        playback: state.playback,
       };
       persistPreferences(nextState);
       return { library: newLibrary, lastSavedTimestamp: Date.now() };
@@ -230,9 +294,49 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         appearance: state.appearance,
         library: state.library,
         gestures: newGestures,
+        audio: state.audio,
+        playback: state.playback,
       };
       persistPreferences(nextState);
       return { gestures: newGestures, lastSavedTimestamp: Date.now() };
+    });
+  },
+
+  updateAudio: (updates) => {
+    set((state) => {
+      const newAudio = { ...state.audio, ...updates };
+      const nextState = {
+        general: state.general,
+        appearance: state.appearance,
+        library: state.library,
+        gestures: state.gestures,
+        audio: newAudio,
+        playback: state.playback,
+      };
+      persistPreferences(nextState);
+      return { audio: newAudio, lastSavedTimestamp: Date.now() };
+    });
+  },
+
+  updatePlayback: (updates) => {
+    set((state) => {
+      const newPlayback = { ...state.playback, ...updates };
+      const nextState = {
+        general: state.general,
+        appearance: state.appearance,
+        library: state.library,
+        gestures: state.gestures,
+        audio: state.audio,
+        playback: newPlayback,
+      };
+      persistPreferences(nextState);
+      if (typeof updates.crossfadeDuration === 'number') {
+        audioEngine.setCrossfadeDuration(updates.crossfadeDuration);
+      }
+      if (typeof updates.loudnessNormalization === 'boolean') {
+        audioEngine.setLoudnessNormalization(updates.loudnessNormalization);
+      }
+      return { playback: newPlayback, lastSavedTimestamp: Date.now() };
     });
   },
 
@@ -242,6 +346,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       appearance: DEFAULT_APPEARANCE,
       library: DEFAULT_LIBRARY,
       gestures: DEFAULT_GESTURES,
+      audio: DEFAULT_AUDIO,
+      playback: DEFAULT_PLAYBACK,
     };
     persistPreferences(nextState);
 
@@ -254,6 +360,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       appearance: DEFAULT_APPEARANCE,
       library: DEFAULT_LIBRARY,
       gestures: DEFAULT_GESTURES,
+      audio: DEFAULT_AUDIO,
+      playback: DEFAULT_PLAYBACK,
       lastSavedTimestamp: Date.now(),
     });
   },

@@ -178,6 +178,64 @@ describe('PHASE 1: Single Playback Coordinator & Queue Lookahead Integrity', () 
       expect(queueManager.getSnapshot().currentTrack?.id).toBe('track_001');
       expect(useAudioStore.getState().currentTrack?.id).toBe('track_001');
     });
+
+    it('advances queue on unexpected REASON_REPEAT (reason = 0) when repeat is off', async () => {
+      await queueManager.play(t1, trackList, { context: albumContext });
+      queueManager.setRepeat('off');
+      const advanceSpy = vi.spyOn(queueManager, 'advanceNextTrack');
+
+      playbackCoordinator.handleNativeTransition({
+        reason: 0, // MEDIA_ITEM_TRANSITION_REASON_REPEAT
+        mediaId: t1.id,
+        title: t1.title,
+      });
+
+      expect(advanceSpy).toHaveBeenCalledWith('natural');
+      advanceSpy.mockRestore();
+    });
+
+    it('keeps full native playlist synced instead of truncating via setNextTrack during lookahead transition', async () => {
+      await queueManager.play(t1, trackList, { context: albumContext });
+      const syncQueueSpy = vi.spyOn(audioEngine, 'syncNativeQueue');
+      const setNextSpy = vi.spyOn(audioEngine, 'setNextTrack');
+
+      playbackCoordinator.handleNativeTransition({
+        reason: 1, // MEDIA_ITEM_TRANSITION_REASON_AUTO
+        mediaId: t2.id,
+        title: t2.title,
+      });
+
+      expect(syncQueueSpy).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'track_001' }),
+          expect.objectContaining({ id: 'track_002' }),
+          expect.objectContaining({ id: 'track_003' }),
+        ]),
+        expect.objectContaining({ id: 'track_002' }),
+        'off',
+        true
+      );
+      expect(setNextSpy).not.toHaveBeenCalled();
+      syncQueueSpy.mockRestore();
+      setNextSpy.mockRestore();
+    });
+
+    it('expands partial album context queue when full album tracks arrive', async () => {
+      const partialAlbumCtx: PlaybackContext = {
+        type: 'album',
+        id: 'album_master_ost',
+        name: 'Master OST',
+        tracks: [t1],
+      };
+      await queueManager.play(t1, [t1], { context: partialAlbumCtx });
+      expect(queueManager.getSnapshot().contextQueue.length).toBe(1);
+
+      queueManager.updateContextTracksIfActive('album_master_ost', trackList);
+      const snap = queueManager.getSnapshot();
+      expect(snap.contextQueue.length).toBe(3);
+      expect(snap.currentTrack?.id).toBe('track_001');
+      expect(queueManager.getNextUpcomingTrack()?.id).toBe('track_002');
+    });
   });
 
   describe('4. Track-Ended Debouncing & Manual Selection Guards', () => {

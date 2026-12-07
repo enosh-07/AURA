@@ -66,7 +66,7 @@ describe('AURA Mobile — Global Responsive Layout Architecture & Viewport Diagn
       expect(content).toContain('overscroll-behavior: none;');
       expect(content).toContain('touch-action: pan-y;');
       expect(content).toContain('.aura-horizontal-carousel');
-      expect(content).toContain('touch-action: pan-x;');
+      expect(content).toMatch(/touch-action:\s*(pan-y\s+pan-x|pan-x\s+pan-y);/);
       expect(content).toContain('overscroll-behavior-x: contain;');
     });
   });

@@ -153,15 +153,12 @@ describe('AURA Audio Lab — Real DSP Effect Implementation & Spatial Audio', ()
       expect(settings.isBypassed).toBe(false);
       expect(playbackMode).toBe('enhanced');
 
-      // Low-end extension (+3.5 dB at 32Hz, +3.0 dB at 64Hz)
-      expect(settings.bands[0]).toBe(3.5);
-      expect(settings.bands[1]).toBe(3.0);
-      // Mid-mud control (-1.0 dB at 250Hz, -0.5 dB at 500Hz)
-      expect(settings.bands[3]).toBe(-1.0);
-      expect(settings.bands[4]).toBe(-0.5);
-      // Upper mids and treble air (+2.5 dB at 2kHz, +3.5 dB at 16kHz)
-      expect(settings.bands[6]).toBe(2.5);
-      expect(settings.bands[9]).toBe(3.5);
+      // Low-end extension and balanced presence across 5 bands
+      expect(settings.bands[0]).toBe(6.0);
+      expect(settings.bands[1]).toBe(3.5);
+      expect(settings.bands[2]).toBe(-1.0);
+      expect(settings.bands[3]).toBe(2.5);
+      expect(settings.bands[4]).toBe(3.5);
       // Punchy bass boost
       expect(settings.bassBoost).toBe(2.5);
     });
@@ -171,15 +168,14 @@ describe('AURA Audio Lab — Real DSP Effect Implementation & Spatial Audio', ()
       const { settings } = useAudioLabStore.getState();
 
       expect(settings.preset).toBe('Deep Bass');
-      // Sub-bass foundation (+8.0 dB at 32Hz, +7.0 dB at 64Hz, +4.5 dB at 125Hz)
-      expect(settings.bands[0]).toBe(8.0);
-      expect(settings.bands[1]).toBe(7.0);
-      expect(settings.bands[2]).toBe(4.5);
-      // Mid cut to prevent mudding vocals (-1.5 dB at 500Hz & 1kHz)
-      expect(settings.bands[4]).toBe(-1.5);
-      expect(settings.bands[5]).toBe(-1.5);
+      // Sub-bass foundation (60Hz & 230Hz)
+      expect(settings.bands[0]).toBe(7.0);
+      expect(settings.bands[1]).toBe(5.0);
+      expect(settings.bands[2]).toBe(0.0);
+      expect(settings.bands[3]).toBe(1.0);
+      expect(settings.bands[4]).toBe(1.5);
       // High hardware bass boost
-      expect(settings.bassBoost).toBe(8.5);
+      expect(settings.bassBoost).toBe(6.0);
     });
 
     it('4. Vocal Clarity: Implements low-mid de-mudding and forward vocal presence', () => {
@@ -187,14 +183,12 @@ describe('AURA Audio Lab — Real DSP Effect Implementation & Spatial Audio', ()
       const { settings } = useAudioLabStore.getState();
 
       expect(settings.preset).toBe('Vocal Clarity');
-      // Low-mid de-mudding (-3.0 dB at 32Hz, -2.5 dB at 64Hz & 125Hz)
-      expect(settings.bands[0]).toBe(-3.0);
-      expect(settings.bands[1]).toBe(-2.5);
-      expect(settings.bands[2]).toBe(-2.5);
-      // Forward vocal presence (+3.5 dB at 1kHz, +5.0 dB at 2kHz, +4.0 dB at 4kHz)
-      expect(settings.bands[5]).toBe(3.5);
-      expect(settings.bands[6]).toBe(5.0);
-      expect(settings.bands[7]).toBe(4.0);
+      // Low-mid de-mudding and forward vocal presence
+      expect(settings.bands[0]).toBe(-2.5);
+      expect(settings.bands[1]).toBe(-1.0);
+      expect(settings.bands[2]).toBe(3.5);
+      expect(settings.bands[3]).toBe(4.0);
+      expect(settings.bands[4]).toBe(1.0);
       // Bass boost zeroed out for speech and vocal focus
       expect(settings.bassBoost).toBe(0);
     });
@@ -204,10 +198,12 @@ describe('AURA Audio Lab — Real DSP Effect Implementation & Spatial Audio', ()
       const { settings } = useAudioLabStore.getState();
 
       expect(settings.preset).toBe('Instrument Detail');
-      // String and percussion articulation (+3.5 dB at 4kHz, +4.5 dB at 8kHz, +6.0 dB at 16kHz)
-      expect(settings.bands[7]).toBe(3.5);
-      expect(settings.bands[8]).toBe(4.5);
-      expect(settings.bands[9]).toBe(6.0);
+      // String and percussion articulation
+      expect(settings.bands[0]).toBe(1.5);
+      expect(settings.bands[1]).toBe(1.0);
+      expect(settings.bands[2]).toBe(2.0);
+      expect(settings.bands[3]).toBe(3.5);
+      expect(settings.bands[4]).toBe(5.0);
       // Moderate width
       expect(settings.stereoWidth).toBe(1.25);
     });
@@ -219,9 +215,10 @@ describe('AURA Audio Lab — Real DSP Effect Implementation & Spatial Audio', ()
       expect(settings.preset).toBe('Immersive');
       // Enhanced width
       expect(settings.stereoWidth).toBe(1.45);
-      // Stable vocal center frequency contour (+1.5 dB at 1kHz, +2.0 dB at 2kHz)
-      expect(settings.bands[5]).toBe(1.5);
-      expect(settings.bands[6]).toBe(2.0);
+      // 5-band curve
+      expect(settings.bands[0]).toBe(2.5);
+      expect(settings.bands[2]).toBe(1.0);
+      expect(settings.bands[4]).toBe(4.0);
     });
   });
 
@@ -234,21 +231,21 @@ describe('AURA Audio Lab — Real DSP Effect Implementation & Spatial Audio', ()
       store.setIntensity('balanced');
       const balancedBands = [...useAudioLabStore.getState().settings.bands];
       const balancedBass = useAudioLabStore.getState().settings.bassBoost;
-      expect(balancedBands[0]).toBe(3.5);
+      expect(balancedBands[0]).toBe(6.0);
       expect(balancedBass).toBe(2.5);
 
       // Low (0.5x)
       store.setIntensity('low');
       const lowBands = [...useAudioLabStore.getState().settings.bands];
       const lowBass = useAudioLabStore.getState().settings.bassBoost;
-      expect(lowBands[0]).toBeCloseTo(1.8, 1);
+      expect(lowBands[0]).toBeCloseTo(3.0, 1);
       expect(lowBass).toBeCloseTo(1.3, 1);
 
       // High (1.4x)
       store.setIntensity('high');
       const highBands = [...useAudioLabStore.getState().settings.bands];
       const highBass = useAudioLabStore.getState().settings.bassBoost;
-      expect(highBands[0]).toBeCloseTo(4.9, 1);
+      expect(highBands[0]).toBeCloseTo(8.4, 1);
       expect(highBass).toBeCloseTo(3.5, 1);
     });
 

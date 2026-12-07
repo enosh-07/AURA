@@ -154,12 +154,12 @@ describe('AURA Mobile — Audio Quality and Equalizer Pipeline', () => {
       expect(lastBandsCall.bands[0]).toBe(6.0);
     });
 
-    it('clamps band gains between -12 dB and +12 dB', () => {
-      useAudioLabStore.getState().setBandGain(1, 25.0); // should clamp to 12
-      expect(useAudioLabStore.getState().settings.bands[1]).toBe(12.0);
+    it('clamps band gains between -10 dB and +10 dB', () => {
+      useAudioLabStore.getState().setBandGain(1, 25.0); // should clamp to 10
+      expect(useAudioLabStore.getState().settings.bands[1]).toBe(10.0);
 
-      useAudioLabStore.getState().setBandGain(2, -30.0); // should clamp to -12
-      expect(useAudioLabStore.getState().settings.bands[2]).toBe(-12.0);
+      useAudioLabStore.getState().setBandGain(2, -30.0); // should clamp to -10
+      expect(useAudioLabStore.getState().settings.bands[2]).toBe(-10.0);
     });
 
     it('applies equalizer presets to NativeExoPlayer', async () => {
@@ -441,6 +441,52 @@ describe('AURA Mobile — Audio Quality and Equalizer Pipeline', () => {
       expect(res.equalizer).toBeDefined();
       expect(res.equalizer?.headroomCompensationDb).toBeDefined();
       expect(res.equalizer?.clippingPreventionActive).toBe(false);
+    });
+  });
+
+  describe('5. Parametric Native Mapping, Treble, Perceptual Medium Volume & Crossfade/Loudness', () => {
+    it('translates parametric EQ nodes and treble boosts into 5-band native ExoPlayer gains', () => {
+      const setBandsSpy = vi.spyOn(NativeExoPlayer, 'setEqualizerBands');
+      const store = useAudioLabStore.getState();
+
+      store.setEqMode('parametric');
+      store.setParametricNode(2, { frequency: 1000, gain: 6.0, q: 1.0, enabled: true });
+      store.setTreble(4.0);
+
+      const lastCall = setBandsSpy.mock.calls[setBandsSpy.mock.calls.length - 1][0];
+      expect(lastCall.bands[2]).toBeGreaterThan(4.5); // 910Hz captures 1000Hz parametric boost
+      expect(lastCall.bands[4]).toBeGreaterThanOrEqual(2.5); // 14kHz captures Treble Air contribution
+    });
+
+    it('uses perceptual volume gain curve so medium 50% volume does not drop to -6 dB', () => {
+      const setVolSpy = vi.spyOn(NativeExoPlayer, 'setVolume');
+      useAudioStore.getState().setStreamingQualityPreference('HIGH');
+      (audioEngine as any).isNativePlayerActive = true;
+
+      useAudioStore.getState().setVolume(0.5);
+      expect(useAudioStore.getState().volume).toBe(0.5);
+      expect(setVolSpy).toHaveBeenCalled();
+      const sentVol = setVolSpy.mock.calls[setVolSpy.mock.calls.length - 1][0].volume;
+      expect(sentVol).toBeGreaterThan(0.64);
+      expect(sentVol).toBeLessThan(0.75);
+    });
+
+    it('applies Loudness Normalization (-14 LUFS) and Preamp gain safely to native LoudnessEnhancer', () => {
+      const setPreampSpy = vi.spyOn(NativeExoPlayer, 'setPreamp');
+      audioEngine.setLoudnessNormalization(true);
+      useAudioLabStore.getState().applyPreset('Dance');
+      useAudioLabStore.getState().setPreampGain(2.0);
+
+      const lastGain = setPreampSpy.mock.calls[setPreampSpy.mock.calls.length - 1][0].gainDb;
+      expect(lastGain).toBeGreaterThan(3.5);
+      expect(lastGain).toBeLessThanOrEqual(8.0);
+    });
+
+    it('configures smooth DJ crossfade duration cleanly', () => {
+      audioEngine.setCrossfadeDuration(6);
+      expect(audioEngine.getCrossfadeDuration()).toBe(6);
+      audioEngine.setCrossfadeDuration(0);
+      expect(audioEngine.getCrossfadeDuration()).toBe(0);
     });
   });
 });

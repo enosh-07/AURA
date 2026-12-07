@@ -40,13 +40,15 @@ public class AuraAudioEffectsManager {
     private int activeAudioSessionId = 0;
     private boolean isEnabled = true;
 
-    // 10 ISO standard frequencies in Hz: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+    // 5-band standard frequencies in Hz: [60, 230, 910, 3600, 14000]
     public static final int[] ISO_FREQUENCIES_HZ = {
-            32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000
+            60, 230, 910, 3600, 14000
     };
 
     // Stored target parameters for persistence across session recreation & track transitions
-    private final float[] targetBandGainsDb = new float[10];
+    private final float[] targetBandGainsDb = new float[5];
+    private final short[] lastAppliedLevelsMb = new short[32];
+    private boolean levelsInitialized = false;
     private String currentPresetName = "Original";
     private String currentIntensity = "balanced"; // "low" | "balanced" | "high"
     private float bassBoostStrength = 0.0f; // 0.0 to 1.0
@@ -94,12 +96,13 @@ public class AuraAudioEffectsManager {
         this.activeAudioSessionId = audioSessionId;
         this.lastError = null;
 
-        // 1. Initialize Equalizer
+        // 1. Initialize Equalizer with standard app priority 0 (safe, no permission conflicts)
         try {
-            equalizer = new Equalizer(1000, audioSessionId);
-            equalizer.setEnabled(isEnabled && !isOriginalBypass());
+            equalizer = new Equalizer(0, audioSessionId);
+            boolean shouldEnableEq = isEnabled && !isOriginalBypass();
+            equalizer.setEnabled(shouldEnableEq);
             isEqSupported = true;
-            Log.i(TAG, "Native Equalizer initialized with " + equalizer.getNumberOfBands() + " bands");
+            Log.i(TAG, "Native Equalizer initialized with " + equalizer.getNumberOfBands() + " bands, enabled=" + shouldEnableEq);
         } catch (Exception e) {
             isEqSupported = false;
             lastError = "Equalizer init failed: " + e.getMessage();
@@ -107,46 +110,34 @@ public class AuraAudioEffectsManager {
             equalizer = null;
         }
 
-        // 2. Initialize BassBoost
+        // 2. Initialize BassBoost (standby, disabled by default to avoid distortion)
         try {
-            bassBoost = new BassBoost(1000, audioSessionId);
-            bassBoost.setEnabled(isEnabled && !isOriginalBypass() && bassBoostStrength > 0.01f);
-            if (bassBoost.getStrengthSupported()) {
-                bassBoost.setStrength((short) Math.round(bassBoostStrength * 1000));
-            }
+            bassBoost = new BassBoost(0, audioSessionId);
+            bassBoost.setEnabled(false);
             isBassBoostSupported = true;
         } catch (Exception e) {
             isBassBoostSupported = false;
-            Log.w(TAG, "BassBoost init failed: " + e.getMessage());
             bassBoost = null;
         }
 
-        // 3. Initialize Virtualizer
+        // 3. Initialize Virtualizer (standby, disabled by default)
         try {
-            virtualizer = new Virtualizer(1000, audioSessionId);
-            configureVirtualizerMode();
-            virtualizer.setEnabled(isEnabled && !isOriginalBypass() && virtualizerStrength > 0.01f);
-            if (virtualizer.getStrengthSupported()) {
-                virtualizer.setStrength((short) Math.round(virtualizerStrength * 1000));
-            }
+            virtualizer = new Virtualizer(0, audioSessionId);
+            virtualizer.setEnabled(false);
             isVirtualizerSupported = true;
         } catch (Exception e) {
             isVirtualizerSupported = false;
-            Log.w(TAG, "Virtualizer init failed: " + e.getMessage());
             virtualizer = null;
         }
 
-        // 4. Initialize LoudnessEnhancer (Hardware Preamp)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            try {
-                loudnessEnhancer = new LoudnessEnhancer(audioSessionId);
-                updateHardwarePreamp();
-                isLoudnessSupported = true;
-            } catch (Exception e) {
-                isLoudnessSupported = false;
-                Log.w(TAG, "LoudnessEnhancer init failed: " + e.getMessage());
-                loudnessEnhancer = null;
-            }
+        // 4. Initialize LoudnessEnhancer safely (strictly >= 0 mB gain so it boosts quiet mixes without crashing)
+        try {
+            loudnessEnhancer = new LoudnessEnhancer(audioSessionId);
+            loudnessEnhancer.setEnabled(false);
+            isLoudnessSupported = true;
+        } catch (Exception e) {
+            isLoudnessSupported = false;
+            loudnessEnhancer = null;
         }
 
         // Restore target band gains onto the newly attached Equalizer
@@ -154,12 +145,26 @@ public class AuraAudioEffectsManager {
     }
 
     /**
-     * Checks if current preset is Original / Bypass
+     * Checks if current preset is explicitly bypassed.
+     * Note: "Flat" or "Custom Curve" or presets with active gains are NOT bypassed.
      */
     private boolean isOriginalBypass() {
+        if (!isEnabled) return true;
         if (currentPresetName == null) return false;
         String lower = currentPresetName.trim().toLowerCase();
-        return lower.equals("original") || lower.equals("bypass") || lower.equals("flat") || lower.equals("reference");
+        if (lower.equals("bypass") || lower.equals("clean") || lower.equals("bitperfect") || lower.equals("bit-perfect")) {
+            return true;
+        }
+        if (lower.equals("original") || lower.equals("reference") || lower.equals("normal") || lower.equals("flat")) {
+            for (float g : targetBandGainsDb) {
+                if (Math.abs(g) > 0.05f) return false;
+            }
+            if (bassBoostStrength > 0.02f || virtualizerStrength > 0.02f || preampGainDb > 0.1f) {
+                return false;
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -221,59 +226,109 @@ public class AuraAudioEffectsManager {
     }
 
     /**
-     * Applies an array of 10-band ISO gains in dB to the native Equalizer.
+     * Applies an array of 5-band gains in dB to the native Equalizer.
      * Incorporates dynamic digital headroom reduction to prevent DAC and Bluetooth clipping.
      */
     public synchronized void setBandGains(float[] gainsDb) {
         if (gainsDb == null || gainsDb.length == 0) return;
 
+        boolean hasNonZero = false;
         for (int i = 0; i < Math.min(gainsDb.length, targetBandGainsDb.length); i++) {
-            targetBandGainsDb[i] = Math.max(-12.0f, Math.min(12.0f, gainsDb[i]));
+            targetBandGainsDb[i] = Math.max(-10.0f, Math.min(10.0f, gainsDb[i]));
+            if (Math.abs(targetBandGainsDb[i]) > 0.05f) {
+                hasNonZero = true;
+            }
+        }
+
+        if (hasNonZero) {
+            if ("original".equalsIgnoreCase(currentPresetName) || "bypass".equalsIgnoreCase(currentPresetName) || "flat".equalsIgnoreCase(currentPresetName)) {
+                currentPresetName = "Custom Curve";
+            }
         }
 
         applyTargetBandGainsToNative();
     }
 
     /**
-     * Sets an individual band gain by index (0-9).
+     * Sets an individual band gain by index (0-4).
      */
     public synchronized void setBandGain(int index, float gainDb) {
         if (index >= 0 && index < targetBandGainsDb.length) {
-            targetBandGainsDb[index] = Math.max(-12.0f, Math.min(12.0f, gainDb));
+            targetBandGainsDb[index] = Math.max(-10.0f, Math.min(10.0f, gainDb));
+            if (Math.abs(gainDb) > 0.05f) {
+                if ("original".equalsIgnoreCase(currentPresetName) || "bypass".equalsIgnoreCase(currentPresetName) || "flat".equalsIgnoreCase(currentPresetName)) {
+                    currentPresetName = "Custom Curve";
+                }
+            }
             applyTargetBandGainsToNative();
         }
     }
 
     /**
      * Applies stored target band gains onto the active hardware Equalizer instance.
-     * Computes necessary digital headroom compensation and offsets each band downward
-     * so that the relative EQ curve is perfectly preserved while avoiding 0 dBFS inter-sample clipping.
+     * Incorporates dynamic digital headroom reduction (gain-normalization) to strictly
+     * prevent DAC clipping, digital distortion blasts, and DSP buffer reinitializations.
      */
     private synchronized void applyTargetBandGainsToNative() {
+        if (equalizer == null && activeAudioSessionId > 0) {
+            try {
+                equalizer = new Equalizer(0, activeAudioSessionId);
+                equalizer.setEnabled(isEnabled && !isOriginalBypass());
+                isEqSupported = true;
+            } catch (Exception ignored) {}
+        }
         if (equalizer == null) return;
 
         try {
+            boolean active = isEnabled && !isOriginalBypass();
+            if (equalizer.getEnabled() != active) {
+                equalizer.setEnabled(active);
+            }
+
             short numBands = equalizer.getNumberOfBands();
-            short[] levelRange = equalizer.getBandLevelRange(); // e.g. [-1500, +1500] mB
+            short[] levelRange = equalizer.getBandLevelRange(); // e.g. [-1000, +1000] mB
             short minLevel = levelRange[0];
             short maxLevel = levelRange[1];
 
-            // Calculate digital headroom reduction required for positive boosts
-            this.appliedHeadroomDb = computeHeadroomCompensationDb();
+            // 1. Calculate maximum positive boost across all target bands and bass boost for automatic headroom compensation
+            float maxPositiveGainDb = 0.0f;
+            for (float g : targetBandGainsDb) {
+                if (g > maxPositiveGainDb) {
+                    maxPositiveGainDb = g;
+                }
+            }
+            if (bassBoostStrength > 0.01f) {
+                maxPositiveGainDb = Math.max(maxPositiveGainDb, bassBoostStrength * 6.0f);
+            }
+
+            // CALIBRATED AUDIOPHILE HEADROOM:
+            // Light headroom compensation (15% of max boost, capped at 1.0 dB) prevents inter-sample clipping without dulling medium volume
+            float calculatedHeadroom = Math.min(1.0f, maxPositiveGainDb * 0.15f);
+            this.appliedHeadroomDb = calculatedHeadroom;
 
             for (short b = 0; b < numBands; b++) {
-                int centerFreqHz = equalizer.getCenterFreq(b) / 1000;
-                float targetGainDb = interpolateGainForFrequency(centerFreqHz);
+                float targetGainDb;
+                if (numBands == targetBandGainsDb.length) {
+                    targetGainDb = targetBandGainsDb[b];
+                } else {
+                    int centerFreqHz = equalizer.getCenterFreq(b) / 1000;
+                    targetGainDb = interpolateGainForFrequency(centerFreqHz);
+                }
 
-                // Offset band gain by applied headroom to prevent inter-sample clipping
-                float compensatedGainDb = targetGainDb - appliedHeadroomDb;
+                // Headroom-compensated gain: (targetGainDb - calculatedHeadroom)
+                // Preserves full 320k dynamic punch and loudness while ensuring clean, distortion-free output
+                float compensatedGainDb = targetGainDb - calculatedHeadroom;
 
                 // Convert dB to millibels (1 dB = 100 mB)
                 int gainMb = Math.round(compensatedGainDb * 100.0f);
                 short clampedMb = (short) Math.max(minLevel, Math.min(maxLevel, gainMb));
 
-                equalizer.setBandLevel(b, clampedMb);
+                if (!levelsInitialized || lastAppliedLevelsMb[b] != clampedMb) {
+                    equalizer.setBandLevel(b, clampedMb);
+                    lastAppliedLevelsMb[b] = clampedMb;
+                }
             }
+            levelsInitialized = true;
         } catch (Exception e) {
             Log.w(TAG, "Failed to apply band gains to native equalizer: " + e.getMessage());
         }
@@ -323,8 +378,8 @@ public class AuraAudioEffectsManager {
         String lower = currentPresetName.toLowerCase();
         float multiplier = getIntensityMultiplier();
 
-        if (lower.contains("original") || lower.contains("flat") || lower.contains("reference") || lower.contains("bypass")) {
-            // 1. ORIGINAL / BYPASS
+        if (lower.equals("bypass") || lower.equals("clean") || lower.equals("bitperfect") || lower.equals("bit-perfect")) {
+            // 1. EXPLICIT BYPASS
             Arrays.fill(targetBandGainsDb, 0.0f);
             setBassBoost(0.0f);
             setVirtualizer(0.0f);
@@ -338,53 +393,79 @@ public class AuraAudioEffectsManager {
             if (virtualizer != null) {
                 try { virtualizer.setEnabled(false); } catch (Exception ignored) {}
             }
+            if (loudnessEnhancer != null) {
+                try { loudnessEnhancer.setEnabled(false); } catch (Exception ignored) {}
+            }
             return;
         }
 
-        // Enable hardware effects for active presets
-        if (equalizer != null && isEnabled) {
+        // Enable hardware effects for active presets only if not already active
+        if (equalizer != null && isEnabled && !equalizer.getEnabled()) {
             try { equalizer.setEnabled(true); } catch (Exception ignored) {}
         }
 
-        if (lower.contains("deep bass") || lower.contains("sub-bass") || lower.contains("heavyweight") || lower.contains("bass")) {
-            // 2. DEEP BASS: Parametric low-shelf (+8 dB 32Hz, +7 dB 64Hz, +4.5 dB 125Hz, -1.5 dB 500Hz/1kHz)
-            float[] base = { 8.0f, 7.0f, 4.5f, 1.5f, -1.5f, -1.5f, 0.0f, 0.5f, 1.0f, 1.5f };
+        if (lower.contains("custom") || lower.contains("user") || lower.contains("parametric")) {
+            // Keep custom/parametric curve and secondary effects intact
+            applyTargetBandGainsToNative();
+            return;
+        }
+
+        if (lower.equals("original") || lower.equals("flat") || lower.equals("normal") || lower.equals("reference")) {
+            // Flat response reference (0 dB unity across all bands)
+            Arrays.fill(targetBandGainsDb, 0.0f);
+        } else if (lower.contains("classical")) {
+            float[] base = { 5.0f, 3.0f, -2.0f, 3.0f, 4.0f };
             scaleBands(base, multiplier);
-            setBassBoost(Math.min(1.0f, 0.85f * multiplier));
-            setVirtualizer(0.10f);
+        } else if (lower.contains("dance") || lower.contains("edm")) {
+            float[] base = { 7.0f, 4.0f, 1.0f, 4.0f, 5.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("folk")) {
+            float[] base = { 3.0f, 2.0f, 0.0f, 2.0f, -1.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("heavy metal") || lower.contains("metal")) {
+            float[] base = { 6.0f, 2.0f, -2.0f, 4.0f, 3.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("hip hop") || lower.contains("hiphop") || lower.contains("rap")) {
+            float[] base = { 8.0f, 5.0f, -1.0f, 2.0f, 3.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("jazz")) {
+            float[] base = { 4.0f, 3.0f, -2.0f, 3.0f, 4.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("pop")) {
+            float[] base = { 2.0f, 4.0f, 6.0f, 3.0f, -2.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("rock")) {
+            float[] base = { 6.0f, 4.0f, -1.0f, 3.0f, 5.0f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("sub-bass") || lower.contains("heavyweight")) {
+            float[] base = { 9.5f, 6.5f, 0.0f, 1.0f, 1.5f };
+            scaleBands(base, multiplier);
+        } else if (lower.contains("deep bass") || lower.contains("bass")) {
+            float[] base = { 7.0f, 5.0f, 0.0f, 1.0f, 1.5f };
+            scaleBands(base, multiplier);
         } else if (lower.contains("vocal clarity") || lower.contains("vocal") || lower.contains("voice")) {
-            // 3. VOCAL CLARITY: Low-mid de-mudding (-3.0 dB sub-bass, -2.5 dB 125-250Hz), forward vocal presence (+3.5 dB 1kHz, +5.0 dB 2kHz, +4.0 dB 4kHz)
-            float[] base = { -3.0f, -2.5f, -2.5f, -2.0f, 1.0f, 3.5f, 5.0f, 4.0f, 1.5f, -0.5f };
+            float[] base = { -2.5f, -1.0f, 3.5f, 4.0f, 1.0f };
             scaleBands(base, multiplier);
-            setBassBoost(0.0f);
-            setVirtualizer(0.05f);
         } else if (lower.contains("instrument detail") || lower.contains("instrument") || lower.contains("detail")) {
-            // 4. INSTRUMENT DETAIL: Midrange definition and upper-treble sparkle (+3.5 dB 4kHz, +4.5 dB 8kHz, +6.0 dB 16kHz)
-            float[] base = { 1.5f, 2.0f, 1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 3.5f, 4.5f, 6.0f };
+            float[] base = { 1.5f, 1.0f, 2.0f, 3.5f, 5.0f };
             scaleBands(base, multiplier);
-            setBassBoost(0.10f * multiplier);
-            setVirtualizer(0.25f);
         } else if (lower.contains("immersive") || lower.contains("spatial") || lower.contains("3d")) {
-            // 5. IMMERSIVE / SPATIAL: Binaural soundstage expansion with stable center vocal image
-            float[] base = { 2.5f, 2.0f, 1.0f, 0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.5f, 4.0f };
+            float[] base = { 2.5f, 1.5f, 1.0f, 2.5f, 4.0f };
             scaleBands(base, multiplier);
-            setBassBoost(0.20f * multiplier);
-            setVirtualizer(Math.min(1.0f, 0.75f * multiplier));
-            configureVirtualizerMode();
+            setVirtualizer(0.75f);
         } else {
-            // 6. AURA SIGNATURE (DEFAULT): Balanced audiophile contour (+3.5 dB sub-bass, -1.0 dB mid-mud, +2.5 dB upper mids, +3.5 dB air)
-            float[] base = { 3.5f, 3.0f, 1.5f, -1.0f, -0.5f, 1.0f, 2.5f, 2.0f, 3.0f, 3.5f };
+            // AURA SIGNATURE: [6.0, 3.5, -1.0, 2.5, 3.5]
+            float[] base = { 6.0f, 3.5f, -1.0f, 2.5f, 3.5f };
             scaleBands(base, multiplier);
-            setBassBoost(0.25f * multiplier);
-            setVirtualizer(0.15f);
         }
 
         applyTargetBandGainsToNative();
+        updateHardwarePreamp();
     }
 
     private void scaleBands(float[] baseBands, float multiplier) {
         for (int i = 0; i < Math.min(baseBands.length, targetBandGainsDb.length); i++) {
-            targetBandGainsDb[i] = Math.max(-12.0f, Math.min(12.0f, baseBands[i] * multiplier));
+            targetBandGainsDb[i] = Math.max(-10.0f, Math.min(10.0f, baseBands[i] * multiplier));
         }
     }
 
@@ -410,25 +491,7 @@ public class AuraAudioEffectsManager {
      * to prevent digital inter-sample clipping on downstream Bluetooth encoders (SBC/AAC/LDAC) and DACs.
      */
     private float computeHeadroomCompensationDb() {
-        if (isOriginalBypass() || !isEnabled) return 0.0f;
-
-        float maxPositiveGain = 0.0f;
-        for (float g : targetBandGainsDb) {
-            if (g > maxPositiveGain) maxPositiveGain = g;
-        }
-
-        // Add additional headroom if BassBoost is strongly engaged
-        if (bassBoostStrength > 0.01f) {
-            maxPositiveGain = Math.max(maxPositiveGain, bassBoostStrength * 6.5f);
-        }
-
-        // Apply progressive headroom reduction curve
-        if (maxPositiveGain > 4.0f) {
-            return Math.min(6.0f, maxPositiveGain * 0.45f);
-        } else if (maxPositiveGain > 1.5f) {
-            return maxPositiveGain * 0.35f;
-        }
-        return 0.0f;
+        return this.appliedHeadroomDb;
     }
 
     /**
@@ -459,7 +522,9 @@ public class AuraAudioEffectsManager {
         if (bassBoost != null) {
             try {
                 boolean active = isEnabled && !isOriginalBypass() && bassBoostStrength > 0.01f;
-                bassBoost.setEnabled(active);
+                if (bassBoost.getEnabled() != active) {
+                    bassBoost.setEnabled(active);
+                }
                 if (bassBoost.getStrengthSupported()) {
                     bassBoost.setStrength((short) Math.round(bassBoostStrength * 1000));
                 }
@@ -478,7 +543,9 @@ public class AuraAudioEffectsManager {
         if (virtualizer != null) {
             try {
                 boolean active = isEnabled && !isOriginalBypass() && virtualizerStrength > 0.01f;
-                virtualizer.setEnabled(active);
+                if (virtualizer.getEnabled() != active) {
+                    virtualizer.setEnabled(active);
+                }
                 if (virtualizer.getStrengthSupported()) {
                     virtualizer.setStrength((short) Math.round(virtualizerStrength * 1000));
                 }
@@ -492,7 +559,7 @@ public class AuraAudioEffectsManager {
      * Sets preamp gain in dB (0 to +12 dB) using hardware LoudnessEnhancer.
      */
     public synchronized void setPreamp(float gainDb) {
-        this.preampGainDb = Math.max(0.0f, Math.min(12.0f, gainDb));
+        this.preampGainDb = Math.max(0.0f, Math.min(8.0f, gainDb));
         updateHardwarePreamp();
     }
 
@@ -609,6 +676,8 @@ public class AuraAudioEffectsManager {
     }
 
     private void releaseEffectsOnly() {
+        levelsInitialized = false;
+        Arrays.fill(lastAppliedLevelsMb, (short) -9999);
         if (equalizer != null) {
             try { equalizer.release(); } catch (Exception ignored) {}
             equalizer = null;

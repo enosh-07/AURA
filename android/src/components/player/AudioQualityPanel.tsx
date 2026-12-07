@@ -2,7 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { useUIStore } from '../../stores/useUIStore';
 import { audioEngine } from '../../audio/AudioEngine';
-import { QualityPreference } from '../../types/audio';
+import { haptic } from '../../services/hapticService';
+import {
+  QualityPreference,
+  AacProfilePreference,
+  BluetoothCodecPreference,
+  SpatialAudioModePreference,
+  AAC_PROFILE_OPTIONS,
+  BLUETOOTH_CODEC_OPTIONS,
+  SPATIAL_AUDIO_OPTIONS,
+} from '../../types/audio';
 import {
   X,
   Check,
@@ -16,6 +25,8 @@ import {
   AlertTriangle,
   Layers,
   Headphones,
+  Cpu,
+  Bluetooth,
 } from 'lucide-react';
 
 export const MASTER_TEST_TRACKS = [
@@ -128,6 +139,12 @@ export const AudioQualityPanel: React.FC = () => {
   const fetchAudioTrackAndDeviceFormat = useAudioStore((state) => state.fetchAudioTrackAndDeviceFormat);
 
   const nativeEqualizerCaps = useAudioStore((state) => state.nativeEqualizerCapabilities);
+  const aacProfile = useAudioStore((state) => state.aacProfile);
+  const setAacProfile = useAudioStore((state) => state.setAacProfile);
+  const bluetoothCodecPreference = useAudioStore((state) => state.bluetoothCodecPreference);
+  const setBluetoothCodecPreference = useAudioStore((state) => state.setBluetoothCodecPreference);
+  const spatialAudioMode = useAudioStore((state) => state.spatialAudioMode);
+  const setSpatialAudioMode = useAudioStore((state) => state.setSpatialAudioMode);
 
   useEffect(() => {
     if (isQualityPanelOpen) {
@@ -135,6 +152,7 @@ export const AudioQualityPanel: React.FC = () => {
     }
   }, [isQualityPanelOpen, fetchAudioTrackAndDeviceFormat]);
 
+  const [activeTab, setActiveTab] = useState<'tier' | 'bluetooth' | 'spatial'>('tier');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [justSelected, setJustSelected] = useState<string | null>(null);
 
@@ -169,6 +187,7 @@ export const AudioQualityPanel: React.FC = () => {
       );
 
   const handleSelect = async (pref: QualityPreference) => {
+    haptic.notificationSuccess();
     setJustSelected(pref);
     await setStreamingPref(pref);
     setTimeout(() => {
@@ -181,34 +200,36 @@ export const AudioQualityPanel: React.FC = () => {
     title: string;
     description: string;
     icon: React.FC<{ className?: string }>;
+    badge?: string;
     disabled?: boolean;
     disabledReason?: string;
   }[] = [
     {
+      id: 'HIGH',
+      title: 'Studio Master (320 kbps)',
+      description: 'Maximum authentic 320 kbps AAC-LC bitstream. Uncompressed dynamic range with full 20–22 kHz treble extension and transparent studio fidelity.',
+      icon: Sparkles,
+      badge: '320K MASTER',
+    },
+    {
       id: 'AUTO',
-      title: 'Auto',
-      description: 'Adapts to available sources and network conditions.',
+      title: 'Auto (Network Adaptive)',
+      description: 'Intelligently streams at 320 kbps on stable Wi-Fi / 5G, smoothly adapting if connection degrades.',
       icon: Radio,
     },
     {
       id: 'STANDARD',
-      title: 'Data Saver',
-      description: 'Prefers 96-160 kbps stream to minimize mobile data.',
+      title: 'Data Saver (160 kbps)',
+      description: 'Bandwidth-optimized 160 kbps stream using ~50% less data while keeping vocal clarity high.',
       icon: Zap,
     },
     {
-      id: 'HIGH',
-      title: 'High Quality (Max Stream)',
-      description: 'Streams maximum supported bitrate (up to 320 kbps AAC/MP3).',
-      icon: Sparkles,
-    },
-    {
       id: 'LOSSLESS',
-      title: 'Lossless',
-      description: 'Bit-perfect audio playback without compression loss (FLAC).',
+      title: 'Lossless (Bit-Perfect FLAC)',
+      description: 'Bit-perfect audio playback without compression loss (FLAC for local library files & offline audio vault).',
       icon: ShieldCheck,
       disabled: !isLosslessAvailable,
-      disabledReason: 'Bit-perfect lossless source is not available in the catalogue for this track.',
+      disabledReason: 'Bit-perfect lossless (FLAC) is not hosted by online streaming provider for this track. Streamed at maximum authentic 320 kbps AAC.',
     },
   ];
 
@@ -250,12 +271,12 @@ export const AudioQualityPanel: React.FC = () => {
   return (
     <div
       onClick={() => setQualityPanelOpen(false)}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{ paddingBottom: 'max(var(--safe-area-bottom, 0px), 16px)' }}
-        className="w-full sm:max-w-md bg-[#0d0e14] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl text-slate-100 overflow-hidden"
+        className="w-full sm:max-w-md bg-[#0d0e14] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl text-slate-100 max-h-[88vh] overflow-y-auto scrollbar-none"
       >
         {/* Mobile Drag Pill */}
         <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mb-3 sm:hidden" />
@@ -267,7 +288,10 @@ export const AudioQualityPanel: React.FC = () => {
             <h3 className="text-base font-bold text-white tracking-tight">Audio Quality & Stream</h3>
           </div>
           <button
-            onClick={() => setQualityPanelOpen(false)}
+            onClick={() => {
+              haptic.impactLight();
+              setQualityPanelOpen(false);
+            }}
             className="p-1.5 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition-colors"
           >
             <X className="w-4 h-4" />
@@ -318,69 +342,251 @@ export const AudioQualityPanel: React.FC = () => {
           )}
         </div>
 
-        {/* Quality Selector List */}
-        <div className="flex flex-col gap-2 mt-3.5">
-          {options.map((opt) => {
-            const isSelected = streamingPref === opt.id;
-            const Icon = opt.icon;
-            const isDisabled = opt.disabled;
-
-            return (
-              <button
-                key={opt.id}
-                disabled={isDisabled}
-                onClick={() => handleSelect(opt.id)}
-                className={`relative w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
-                  isDisabled
-                    ? 'opacity-40 border-white/[0.04] bg-white/[0.01] cursor-not-allowed'
-                    : isSelected
-                    ? 'border-[#00e5ff]/50 bg-[#00e5ff]/10 shadow-[0_0_15px_rgba(0,229,255,0.08)]'
-                    : 'border-white/[0.06] bg-white/[0.03] hover:bg-white/[0.06] active:scale-[0.98]'
-                }`}
-              >
-                <div className="flex items-start gap-3 min-w-0 pr-2">
-                  <div
-                    className={`p-2 rounded-xl shrink-0 mt-0.5 ${
-                      isSelected ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-white/[0.05] text-slate-400'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className={`text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
-                        {opt.title}
-                      </span>
-                      {isSelected && justSelected === opt.id && (
-                        <span className="text-[10px] text-[#00e5ff] font-mono animate-pulse">Applied</span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-400 mt-0.5 leading-snug">
-                      {isDisabled && opt.disabledReason ? opt.disabledReason : opt.description}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="shrink-0 pl-1">
-                  <div
-                    className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all ${
-                      isSelected
-                        ? 'border-[#00e5ff] bg-[#00e5ff] text-black'
-                        : 'border-white/20 bg-transparent'
-                    }`}
-                  >
-                    {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+        {/* Category Switcher Tabs */}
+        <div className="flex items-center gap-1 mt-3.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] overflow-x-auto">
+          <button
+            onClick={() => {
+              haptic.selection();
+              setActiveTab('tier');
+            }}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-medium transition-all text-center whitespace-nowrap ${
+              activeTab === 'tier'
+                ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-semibold shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Stream Quality
+          </button>
+          <button
+            onClick={() => {
+              haptic.selection();
+              setActiveTab('bluetooth');
+            }}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-medium transition-all text-center whitespace-nowrap ${
+              activeTab === 'bluetooth'
+                ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-semibold shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Wireless A2DP
+          </button>
+          <button
+            onClick={() => {
+              haptic.selection();
+              setActiveTab('spatial');
+            }}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-medium transition-all text-center whitespace-nowrap ${
+              activeTab === 'spatial'
+                ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-semibold shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Spatial Sound
+          </button>
         </div>
+
+        {/* Quality Tier Tab */}
+        {activeTab === 'tier' && (
+          <div className="flex flex-col gap-2 mt-3.5">
+            {options.map((opt) => {
+              const isSelected = streamingPref === opt.id;
+              const Icon = opt.icon;
+              const isDisabled = opt.disabled;
+
+              return (
+                <button
+                  key={opt.id}
+                  disabled={isDisabled}
+                  onClick={() => handleSelect(opt.id)}
+                  className={`relative w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                    isDisabled
+                      ? 'opacity-40 border-white/[0.04] bg-white/[0.01] cursor-not-allowed'
+                      : isSelected
+                      ? 'border-[#00e5ff]/50 bg-[#00e5ff]/10 shadow-[0_0_15px_rgba(0,229,255,0.08)]'
+                      : 'border-white/[0.06] bg-white/[0.03] hover:bg-white/[0.06] active:scale-[0.98]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 pr-2">
+                    <div
+                      className={`p-2 rounded-xl shrink-0 mt-0.5 ${
+                        isSelected ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-white/[0.05] text-slate-400'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
+                          {opt.title}
+                        </span>
+                        {opt.badge && (
+                          <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/30">
+                            {opt.badge}
+                          </span>
+                        )}
+                        {isSelected && justSelected === opt.id && (
+                          <span className="text-[10px] text-[#00e5ff] font-mono animate-pulse">Applied</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 mt-0.5 leading-snug">
+                        {isDisabled && opt.disabledReason ? opt.disabledReason : opt.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 pl-1">
+                    <div
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all ${
+                        isSelected
+                          ? 'border-[#00e5ff] bg-[#00e5ff] text-black'
+                          : 'border-white/20 bg-transparent'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Bluetooth A2DP Tab */}
+        {activeTab === 'bluetooth' && (
+          <div className="flex flex-col gap-2 mt-3.5">
+            {BLUETOOTH_CODEC_OPTIONS.map((bt) => {
+              const isSelected = bluetoothCodecPreference === bt.id;
+              return (
+                <button
+                  key={bt.id}
+                  onClick={() => {
+                    haptic.notificationSuccess();
+                    setJustSelected(bt.id);
+                    setBluetoothCodecPreference(bt.id);
+                    setTimeout(() => setJustSelected(null), 1200);
+                  }}
+                  className={`relative w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                    isSelected
+                      ? 'border-[#00e5ff]/50 bg-[#00e5ff]/10 shadow-[0_0_15px_rgba(0,229,255,0.08)]'
+                      : 'border-white/[0.06] bg-white/[0.03] hover:bg-white/[0.06] active:scale-[0.98]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 pr-2">
+                    <div
+                      className={`p-2 rounded-xl shrink-0 mt-0.5 ${
+                        isSelected ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-white/[0.05] text-slate-400'
+                      }`}
+                    >
+                      <Bluetooth className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
+                          {bt.name}
+                        </span>
+                        <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
+                          {bt.badge}
+                        </span>
+                        {isSelected && justSelected === bt.id && (
+                          <span className="text-[10px] text-[#00e5ff] font-mono animate-pulse">Active</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 mt-1 leading-snug">
+                        {bt.description}
+                      </p>
+                      <div className="flex items-center gap-2 mt-1.5 text-[10px] font-mono text-cyan-300/80">
+                        <span>Bandwidth: {bt.bitrate}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 pl-1">
+                    <div
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all ${
+                        isSelected
+                          ? 'border-[#00e5ff] bg-[#00e5ff] text-black'
+                          : 'border-white/20 bg-transparent'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Spatial Audio Tab */}
+        {activeTab === 'spatial' && (
+          <div className="flex flex-col gap-2 mt-3.5">
+            {SPATIAL_AUDIO_OPTIONS.map((mode) => {
+              const isSelected = spatialAudioMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  onClick={() => {
+                    haptic.notificationSuccess();
+                    setJustSelected(mode.id);
+                    setSpatialAudioMode(mode.id);
+                    setTimeout(() => setJustSelected(null), 1200);
+                  }}
+                  className={`relative w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                    isSelected
+                      ? 'border-[#00e5ff]/50 bg-[#00e5ff]/10 shadow-[0_0_15px_rgba(0,229,255,0.08)]'
+                      : 'border-white/[0.06] bg-white/[0.03] hover:bg-white/[0.06] active:scale-[0.98]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 pr-2">
+                    <div
+                      className={`p-2 rounded-xl shrink-0 mt-0.5 ${
+                        isSelected ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-white/[0.05] text-slate-400'
+                      }`}
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`text-sm font-semibold ${isSelected ? 'text-white' : 'text-slate-200'}`}>
+                          {mode.name}
+                        </span>
+                        <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
+                          {mode.badge}
+                        </span>
+                        {isSelected && justSelected === mode.id && (
+                          <span className="text-[10px] text-[#00e5ff] font-mono animate-pulse">Active</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 mt-1 leading-snug">
+                        {mode.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 pl-1">
+                    <div
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all ${
+                        isSelected
+                          ? 'border-[#00e5ff] bg-[#00e5ff] text-black'
+                          : 'border-white/20 bg-transparent'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Collapsible Advanced Technical Details & Spatial Audio Disclosure */}
         <div className="mt-3.5 pt-3 border-t border-white/[0.06]">
           <button
-            onClick={() => setShowAdvanced(!showAdvanced)}
+            onClick={() => {
+              haptic.impactLight();
+              setShowAdvanced(!showAdvanced);
+            }}
             className="w-full flex items-center justify-between py-1 text-xs text-slate-400 hover:text-slate-200 font-medium transition-colors"
           >
             <span className="flex items-center gap-1.5">

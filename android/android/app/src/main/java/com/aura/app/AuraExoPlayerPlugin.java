@@ -43,6 +43,7 @@ public class AuraExoPlayerPlugin extends Plugin {
     private static final String TAG = "AuraExoPlayerPlugin";
     private static AuraExoPlayerPlugin activeInstance;
     private static volatile boolean isExplicitlyLoading = false;
+    private volatile boolean isActivityForeground = true;
 
     private Handler mainHandler;
     private Runnable progressRunnable;
@@ -57,7 +58,7 @@ public class AuraExoPlayerPlugin extends Plugin {
         super.load();
         activeInstance = this;
         mainHandler = new Handler(Looper.getMainLooper());
-        ensureServiceStarted();
+        ensureServiceStarted(false);
         initAudioRoutingAndBluetooth();
         Log.i(TAG, "AuraExoPlayerPlugin loaded with Bluetooth & Audio Route Intelligence");
     }
@@ -109,12 +110,63 @@ public class AuraExoPlayerPlugin extends Plugin {
         }
     }
 
+    private String getEmbeddedServerRoot() {
+        try {
+            AuraEmbeddedServer srv = AuraBackendPlugin.getServer();
+            if (srv != null && srv.isRunning()) {
+                return "http://127.0.0.1:" + srv.getBoundPort();
+            }
+        } catch (Exception ignored) {}
+        return "http://127.0.0.1:4000";
+    }
+
+    private String normalizePlaybackUrl(String url) {
+        if (url == null) return "";
+        String trimmed = url.trim();
+        if (trimmed.startsWith("/")) {
+            return getEmbeddedServerRoot() + trimmed;
+        }
+        return trimmed;
+    }
+
+    private MediaItem buildMediaItem(String url, String mediaId, String title, String artist, String album, String artwork) {
+        String finalUrl = normalizePlaybackUrl(url);
+        MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
+                .setTitle(title != null && !title.isEmpty() ? title : "Unknown Title")
+                .setArtist(artist != null && !artist.isEmpty() ? artist : "Unknown Artist")
+                .setAlbumTitle(album != null && !album.isEmpty() ? album : "AURA Master");
+
+        if (artwork != null && !artwork.isEmpty()) {
+            try {
+                metaBuilder.setArtworkUri(Uri.parse(artwork));
+            } catch (Exception ignored) {}
+        }
+
+        MediaItem.Builder mediaItemBuilder = new MediaItem.Builder()
+                .setUri(Uri.parse(finalUrl))
+                .setMediaMetadata(metaBuilder.build());
+
+        if (mediaId != null && !mediaId.isEmpty()) {
+            mediaItemBuilder.setMediaId(mediaId);
+        }
+        return mediaItemBuilder.build();
+    }
+
     private void ensureServiceStarted() {
+        ensureServiceStarted(false);
+    }
+
+    private void ensureServiceStarted(boolean promoteForeground) {
         Context ctx = getContext();
         if (ctx != null) {
             try {
                 Intent intent = new Intent(ctx, AuraPlaybackService.class);
-                ctx.startService(intent);
+                if (promoteForeground) {
+                    intent.setAction(AuraPlaybackService.ACTION_START_FOREGROUND);
+                    ContextCompat.startForegroundService(ctx, intent);
+                } else {
+                    ctx.startService(intent);
+                }
             } catch (Exception e) {
                 Log.w(TAG, "Could not start AuraPlaybackService: " + e.getMessage());
             }
@@ -151,7 +203,7 @@ public class AuraExoPlayerPlugin extends Plugin {
         long positionMs = call.getLong("positionMs", 0L);
         boolean autoplay = call.getBoolean("autoplay", true);
 
-        ensureServiceStarted();
+        ensureServiceStarted(true);
 
         mainHandler.post(() -> {
             ExoPlayer player = getPlayer();
@@ -191,30 +243,7 @@ public class AuraExoPlayerPlugin extends Plugin {
                 return;
             }
 
-            String finalUrl = url.trim();
-            if (finalUrl.startsWith("/")) {
-                finalUrl = "http://127.0.0.1:4000" + finalUrl;
-            }
-
-            MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setArtist(artist)
-                    .setAlbumTitle(album);
-
-            if (artwork != null && !artwork.isEmpty()) {
-                try {
-                    metaBuilder.setArtworkUri(Uri.parse(artwork));
-                } catch (Exception ignored) {}
-            }
-
-            MediaItem.Builder mediaItemBuilder = new MediaItem.Builder()
-                    .setUri(Uri.parse(finalUrl))
-                    .setMediaMetadata(metaBuilder.build());
-
-            if (mediaId != null && !mediaId.isEmpty()) {
-                mediaItemBuilder.setMediaId(mediaId);
-            }
-            MediaItem mediaItem = mediaItemBuilder.build();
+            MediaItem mediaItem = buildMediaItem(url, mediaId, title, artist, album, artwork);
 
             AuraPlaybackService service = AuraPlaybackService.getInstance();
             if (service != null) {
@@ -277,35 +306,21 @@ public class AuraExoPlayerPlugin extends Plugin {
             }
 
             try {
-                String finalUrl = url.trim();
-                if (finalUrl.startsWith("/")) {
-                    finalUrl = "http://127.0.0.1:4000" + finalUrl;
+                MediaItem nextMediaItem = buildMediaItem(url, mediaId, title, artist, album, artwork);
+
+                // Robust playlist management for lookahead:
+                int currentIndex = player.getCurrentMediaItemIndex();
+                // 1. Remove played items that precede the currently active item
+                if (currentIndex > 0) {
+                    player.removeMediaItems(0, currentIndex);
+                    currentIndex = 0;
                 }
-
-                MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
-                        .setTitle(title)
-                        .setArtist(artist)
-                        .setAlbumTitle(album);
-
-                if (artwork != null && !artwork.isEmpty()) {
-                    try {
-                        metaBuilder.setArtworkUri(Uri.parse(artwork));
-                    } catch (Exception ignored) {}
+                // 2. Remove any existing lookahead items positioned after the currently playing item
+                int totalCount = player.getMediaItemCount();
+                if (totalCount > 1) {
+                    player.removeMediaItems(1, totalCount);
                 }
-
-                MediaItem.Builder nextMediaItemBuilder = new MediaItem.Builder()
-                        .setUri(Uri.parse(finalUrl))
-                        .setMediaMetadata(metaBuilder.build());
-
-                if (mediaId != null && !mediaId.isEmpty()) {
-                    nextMediaItemBuilder.setMediaId(mediaId);
-                }
-                MediaItem nextMediaItem = nextMediaItemBuilder.build();
-
-                // If playlist already has a lookahead item at index 1, replace it
-                if (player.getMediaItemCount() > 1) {
-                    player.removeMediaItem(1);
-                }
+                // 3. Append the new lookahead item at index 1
                 player.addMediaItem(nextMediaItem);
                 Log.i(TAG, "Native ExoPlayer preloaded next track: " + title + " (mediaId: " + mediaId + ", playlist count: " + player.getMediaItemCount() + ")");
 
@@ -317,6 +332,134 @@ public class AuraExoPlayerPlugin extends Plugin {
             } catch (Exception e) {
                 Log.w(TAG, "Failed to preload next media item: " + e.getMessage());
                 call.reject("Failed to preload next media item: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setPlaylistQueue(PluginCall call) {
+        com.getcapacitor.JSArray tracksArray = call.getArray("tracks");
+        if (tracksArray == null) {
+            call.reject("tracks array is required");
+            return;
+        }
+        String currentMediaId = call.getString("currentMediaId", "");
+        String repeatModeStr = call.getString("repeatMode", null);
+
+        mainHandler.post(() -> {
+            ExoPlayer player = getPlayer();
+            if (player == null) {
+                call.reject("Player not initialized");
+                return;
+            }
+            try {
+                if (repeatModeStr != null) {
+                    int rm = Player.REPEAT_MODE_OFF;
+                    if ("one".equalsIgnoreCase(repeatModeStr)) rm = Player.REPEAT_MODE_ONE;
+                    else if ("all".equalsIgnoreCase(repeatModeStr)) rm = Player.REPEAT_MODE_ALL;
+                    player.setRepeatMode(rm);
+                }
+
+                java.util.List<MediaItem> allItems = new java.util.ArrayList<>();
+                int activeIdxInNew = -1;
+                for (int i = 0; i < tracksArray.length(); i++) {
+                    org.json.JSONObject obj = tracksArray.optJSONObject(i);
+                    if (obj == null) continue;
+                    String tUrl = obj.optString("url", "");
+                    if (tUrl.isEmpty()) continue;
+                    String tId = obj.optString("mediaId", tUrl);
+                    String tTitle = obj.optString("title", "Unknown Title");
+                    String tArtist = obj.optString("artist", "Unknown Artist");
+                    String tAlbum = obj.optString("album", "AURA Master");
+                    String tArt = obj.optString("artwork", "");
+                    MediaItem item = buildMediaItem(tUrl, tId, tTitle, tArtist, tAlbum, tArt);
+                    if (activeIdxInNew == -1 && !currentMediaId.isEmpty() && currentMediaId.equals(tId)) {
+                        activeIdxInNew = allItems.size();
+                    }
+                    allItems.add(item);
+                }
+
+                if (allItems.isEmpty()) {
+                    JSObject ret = new JSObject();
+                    ret.put("synced", false);
+                    ret.put("count", 0);
+                    call.resolve(ret);
+                    return;
+                }
+
+                MediaItem playingItem = player.getCurrentMediaItem();
+                String playingId = playingItem != null ? playingItem.mediaId : "";
+
+                // Fast-path no-op if ExoPlayer already holds the identical ordered mediaIds
+                if (player.getMediaItemCount() == allItems.size()) {
+                    boolean matches = true;
+                    for (int i = 0; i < allItems.size(); i++) {
+                        String existingId = player.getMediaItemAt(i).mediaId;
+                        String nextId = allItems.get(i).mediaId;
+                        if (!existingId.equals(nextId)) {
+                            matches = false;
+                            break;
+                        }
+                    }
+                    if (matches) {
+                        JSObject ret = new JSObject();
+                        ret.put("synced", true);
+                        ret.put("unchanged", true);
+                        ret.put("count", player.getMediaItemCount());
+                        ret.put("currentIndex", player.getCurrentMediaItemIndex());
+                        call.resolve(ret);
+                        return;
+                    }
+                }
+
+                if (activeIdxInNew != -1 && playingItem != null && currentMediaId.equals(playingId)) {
+                    // Seamlessly splice before/after tracks around the actively playing track with ZERO audio interruption!
+                    int curIdx = player.getCurrentMediaItemIndex();
+                    if (curIdx > 0) {
+                        player.removeMediaItems(0, curIdx);
+                    }
+                    int remaining = player.getMediaItemCount();
+                    if (remaining > 1) {
+                        player.removeMediaItems(1, remaining);
+                    }
+                    if (activeIdxInNew > 0) {
+                        player.addMediaItems(0, allItems.subList(0, activeIdxInNew));
+                    }
+                    if (activeIdxInNew + 1 < allItems.size()) {
+                        player.addMediaItems(allItems.subList(activeIdxInNew + 1, allItems.size()));
+                    }
+                } else if (activeIdxInNew == -1 && playingItem != null) {
+                    // Active track not in list: keep current item at 0 and append all queued items after it
+                    int curIdx = player.getCurrentMediaItemIndex();
+                    if (curIdx > 0) {
+                        player.removeMediaItems(0, curIdx);
+                    }
+                    int remaining = player.getMediaItemCount();
+                    if (remaining > 1) {
+                        player.removeMediaItems(1, remaining);
+                    }
+                    player.addMediaItems(allItems);
+                } else if (playingItem == null && activeIdxInNew != -1) {
+                    player.setMediaItems(allItems, activeIdxInNew, 0L);
+                    player.prepare();
+                } else {
+                    JSObject ret = new JSObject();
+                    ret.put("synced", false);
+                    ret.put("reason", "pending_load");
+                    ret.put("count", player.getMediaItemCount());
+                    call.resolve(ret);
+                    return;
+                }
+
+                Log.i(TAG, "Native ExoPlayer queue synced: total=" + player.getMediaItemCount() + ", currentIndex=" + player.getCurrentMediaItemIndex());
+                JSObject ret = new JSObject();
+                ret.put("synced", true);
+                ret.put("count", player.getMediaItemCount());
+                ret.put("currentIndex", player.getCurrentMediaItemIndex());
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to sync playlist queue to ExoPlayer: " + e.getMessage());
+                call.reject("Failed to sync playlist queue: " + e.getMessage());
             }
         });
     }
@@ -487,6 +630,16 @@ public class AuraExoPlayerPlugin extends Plugin {
                 ret.put("bufferedAheadSec", Math.max(0.0, (buf - cur) / 1000.0));
                 ret.put("playbackState", mapStateString(player.getPlaybackState()));
                 ret.put("audioSessionId", player.getAudioSessionId());
+                MediaItem curItem = player.getCurrentMediaItem();
+                ret.put("currentMediaId", curItem != null && curItem.mediaId != null ? curItem.mediaId : "");
+                if (curItem != null && curItem.mediaMetadata != null) {
+                    if (curItem.mediaMetadata.title != null) ret.put("title", curItem.mediaMetadata.title.toString());
+                    if (curItem.mediaMetadata.artist != null) ret.put("artist", curItem.mediaMetadata.artist.toString());
+                    if (curItem.mediaMetadata.albumTitle != null) ret.put("album", curItem.mediaMetadata.albumTitle.toString());
+                    if (curItem.mediaMetadata.artworkUri != null) ret.put("artwork", curItem.mediaMetadata.artworkUri.toString());
+                }
+                ret.put("currentIndex", player.getCurrentMediaItemIndex());
+                ret.put("mediaItemCount", player.getMediaItemCount());
                 call.resolve(ret);
             } else {
                 JSObject ret = new JSObject();
@@ -1036,11 +1189,25 @@ public class AuraExoPlayerPlugin extends Plugin {
         }
     }
 
+    private static void safeNotifyListeners(String eventName, JSObject data) {
+        AuraExoPlayerPlugin inst = activeInstance;
+        if (inst == null || inst.getBridge() == null) return;
+        try {
+            inst.notifyListeners(eventName, data);
+        } catch (Exception e) {
+            Log.d(TAG, "Ignored notifyListeners(" + eventName + ") while detached: " + e.getMessage());
+        }
+    }
+
     private void emitAudioRouteChanged() {
-        if (activeInstance == null) return;
+        final AuraExoPlayerPlugin target = this;
+        if (mainHandler == null) return;
         mainHandler.post(() -> {
-            JSObject routeInfo = getAudioRouteInfo();
-            activeInstance.notifyListeners("audioRouteChanged", routeInfo);
+            if (activeInstance != target || target.getBridge() == null) return;
+            try {
+                JSObject routeInfo = target.getAudioRouteInfo();
+                target.notifyListeners("audioRouteChanged", routeInfo);
+            } catch (Exception ignored) {}
         });
     }
 
@@ -1060,18 +1227,45 @@ public class AuraExoPlayerPlugin extends Plugin {
     }
 
     private void startProgressTracking() {
-        if (isProgressTracking) return;
+        if (isProgressTracking || !isActivityForeground) return;
         isProgressTracking = true;
 
         progressRunnable = new Runnable() {
             @Override
             public void run() {
-                if (!isProgressTracking) return;
+                if (!isProgressTracking || !isActivityForeground) {
+                    isProgressTracking = false;
+                    return;
+                }
                 emitProgress();
                 mainHandler.postDelayed(this, 350);
             }
         };
         mainHandler.post(progressRunnable);
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        isActivityForeground = false;
+        stopProgressTracking();
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        isActivityForeground = true;
+        if (mainHandler != null) {
+            mainHandler.post(() -> {
+                ExoPlayer player = getPlayer();
+                if (player != null) {
+                    emitProgress();
+                    if (player.isPlaying()) {
+                        startProgressTracking();
+                    }
+                }
+            });
+        }
     }
 
     private void stopProgressTracking() {
@@ -1096,11 +1290,16 @@ public class AuraExoPlayerPlugin extends Plugin {
         data.put("bufferedSec", buf / 1000.0);
         data.put("bufferedAheadSec", Math.max(0.0, (buf - cur) / 1000.0));
         data.put("isPlaying", player.isPlaying());
-        notifyListeners("positionUpdate", data);
+        if (getBridge() != null) {
+            try {
+                notifyListeners("positionUpdate", data);
+            } catch (Exception ignored) {}
+        }
     }
 
     public static void notifyMediaItemTransition(androidx.media3.common.MediaItem mediaItem, int reason) {
-        if (activeInstance == null) return;
+        AuraExoPlayerPlugin inst = activeInstance;
+        if (inst == null) return;
         JSObject data = new JSObject();
         data.put("reason", reason);
         data.put("mediaId", (mediaItem != null && mediaItem.mediaId != null) ? mediaItem.mediaId : "");
@@ -1109,14 +1308,14 @@ public class AuraExoPlayerPlugin extends Plugin {
             data.put("artist", mediaItem.mediaMetadata.artist != null ? mediaItem.mediaMetadata.artist.toString() : "");
             data.put("album", mediaItem.mediaMetadata.albumTitle != null ? mediaItem.mediaMetadata.albumTitle.toString() : "");
         }
-        activeInstance.notifyListeners("mediaItemTransition", data);
+        safeNotifyListeners("mediaItemTransition", data);
     }
 
     public static void notifyPlaybackState(int state) {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("state", mapStateString(state));
-        activeInstance.notifyListeners("playbackStateChanged", data);
+        safeNotifyListeners("playbackStateChanged", data);
 
         if (state == Player.STATE_ENDED) {
             if (isExplicitlyLoading) {
@@ -1125,20 +1324,21 @@ public class AuraExoPlayerPlugin extends Plugin {
             }
             JSObject endData = new JSObject();
             endData.put("ended", true);
-            activeInstance.notifyListeners("trackEnded", endData);
+            safeNotifyListeners("trackEnded", endData);
         }
     }
 
     public static void notifyIsPlaying(boolean isPlaying) {
-        if (activeInstance == null) return;
+        AuraExoPlayerPlugin inst = activeInstance;
+        if (inst == null) return;
         JSObject data = new JSObject();
         data.put("isPlaying", isPlaying);
-        activeInstance.notifyListeners("isPlayingChanged", data);
+        safeNotifyListeners("isPlayingChanged", data);
 
         if (isPlaying) {
-            activeInstance.startProgressTracking();
+            inst.startProgressTracking();
         } else {
-            activeInstance.stopProgressTracking();
+            inst.stopProgressTracking();
         }
     }
 
@@ -1147,7 +1347,7 @@ public class AuraExoPlayerPlugin extends Plugin {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("audioSessionId", audioSessionId);
-        activeInstance.notifyListeners("audioSessionChanged", data);
+        safeNotifyListeners("audioSessionChanged", data);
     }
 
     public static void notifyAudioFormatChanged(androidx.media3.common.Format format) {
@@ -1164,7 +1364,7 @@ public class AuraExoPlayerPlugin extends Plugin {
                 (format.channelCount > 2 && format.codecs != null && format.codecs.toLowerCase().contains("joc"));
         data.put("isDolbyAtmos", isAtmos);
 
-        activeInstance.notifyListeners("audioFormatChanged", data);
+        safeNotifyListeners("audioFormatChanged", data);
     }
 
     public static void notifyError(PlaybackException error) {
@@ -1172,14 +1372,14 @@ public class AuraExoPlayerPlugin extends Plugin {
         JSObject data = new JSObject();
         data.put("errorCode", error.errorCode);
         data.put("errorMessage", error.getMessage() != null ? error.getMessage() : "PlaybackException");
-        activeInstance.notifyListeners("playbackError", data);
+        safeNotifyListeners("playbackError", data);
     }
 
     public static void notifySessionAction(String action) {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("action", action);
-        activeInstance.notifyListeners("mediaSessionAction", data);
+        safeNotifyListeners("mediaSessionAction", data);
     }
 
     private static String mapStateString(int state) {

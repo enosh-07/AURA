@@ -108,7 +108,7 @@ export const AuthModal: React.FC = () => {
               {authMode === 'login' ? 'Welcome Back' : authMode === 'register' ? 'Create AURA Account' : 'Reset Password'}
             </h2>
             <p className="text-xs text-white/60 mt-1">
-              Sync your lossless playback, 10-band EQ presets & playlists across devices in real time.
+              Sync your lossless playback, 5-band EQ presets & playlists across devices in real time.
             </p>
           </div>
 

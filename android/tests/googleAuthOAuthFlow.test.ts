@@ -18,6 +18,12 @@ const mockLocalStorage = {
 };
 (globalThis as any).localStorage = mockLocalStorage;
 
+(import.meta as any).env = {
+  ...((import.meta as any).env || {}),
+  VITE_SUPABASE_URL: 'https://aura-test-project.supabase.co',
+  VITE_SUPABASE_ANON_KEY: 'aura-anon-key-test-production-ready-123',
+};
+
 import { parseDeepLink, addDeepLinkHandler } from '../src/platform/deepLinks';
 import {
   supabaseAuth,
@@ -34,6 +40,7 @@ describe('AURA Mobile — Google Sign-In & Supabase OAuth Flow Tests', () => {
     // Pre-populate mock localStorage with valid Supabase test credentials
     storageStore.set('aura_vite_supabase_url', 'https://aura-test-project.supabase.co');
     storageStore.set('aura_vite_supabase_anon_key', 'aura-anon-key-test-production-ready-123');
+    configureSupabase('https://aura-test-project.supabase.co', 'aura-anon-key-test-production-ready-123');
   });
 
   describe('Deep Link Parser for OAuth Callbacks', () => {
@@ -259,6 +266,26 @@ describe('AURA Mobile — Google Sign-In & Supabase OAuth Flow Tests', () => {
       expect(result.error).toBeNull();
       expect(result.url).toContain('https://aura-test-project.supabase.co/auth/v1/authorize');
       expect(result.url).not.toContain('localhost%3A3000');
+    });
+
+    it('rewrites redirect_to back to aura://auth/callback if returned OAuth URL contains localhost', async () => {
+      (globalThis as any).window.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+      };
+
+      vi.spyOn(supabase.auth, 'signInWithOAuth').mockResolvedValueOnce({
+        data: {
+          provider: 'google',
+          url: 'https://aura-test-project.supabase.co/auth/v1/authorize?provider=google&redirect_to=http%3A%2F%2Flocalhost%3A3000%2F',
+        },
+        error: null,
+      });
+
+      const result = await supabaseAuth.signInWithGoogle();
+      expect(result.error).toBeNull();
+      expect(result.url).toContain('redirect_to=aura%3A%2F%2Fauth%2Fcallback');
+      expect(result.url).not.toContain('localhost');
     });
   });
 });

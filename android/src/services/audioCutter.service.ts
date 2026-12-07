@@ -90,8 +90,6 @@ function getAudioContext(): AudioContext {
   return sharedAudioContext;
 }
 
-import { pcmDecoderService } from './pcmDecoder.service';
-
 export async function decodeAudioBytes(
   bytes: Uint8Array,
   filename = 'audio.mp3'
@@ -176,6 +174,7 @@ export async function decodeAudioBytes(
   // Stage 2: FLAC WebAssembly Decoder Fallback
   if (!audioBuffer && (bytes.length >= 4 && String.fromCharCode(...bytes.subarray(0, 4)) === 'fLaC' || filename.toLowerCase().endsWith('.flac'))) {
     try {
+      const { pcmDecoderService } = await import('./pcmDecoder.service');
       const flacPcm = await pcmDecoderService.decodeFlac(bytes);
       audioBuffer = ctx.createBuffer(
         flacPcm.numberOfChannels,
@@ -193,6 +192,7 @@ export async function decodeAudioBytes(
   // Stage 3: Opus/Ogg WebAssembly Decoder Fallback
   if (!audioBuffer && (bytes.length >= 4 && String.fromCharCode(...bytes.subarray(0, 4)) === 'OggS' || filename.toLowerCase().endsWith('.opus') || filename.toLowerCase().endsWith('.ogg'))) {
     try {
+      const { pcmDecoderService } = await import('./pcmDecoder.service');
       const opusPcm = await pcmDecoderService.decodeOpus(bytes);
       audioBuffer = ctx.createBuffer(
         opusPcm.numberOfChannels,

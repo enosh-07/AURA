@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, Cast, Share2, Check, Maximize2, Minimize2, Square } from 'lucide-react';
+import { ChevronDown, Cast, Share2, Check, Maximize2, Minimize2, Square, Maximize, Sparkles } from 'lucide-react';
 import { Track } from '../../types/audio';
 import { ArtworkPresentationMode } from '../../stores/useSettingsStore';
 
@@ -13,6 +13,7 @@ interface PlayerHeaderProps {
   onOpenDevicePicker: () => void;
   onShare: () => void;
   copied: boolean;
+  onOpenAmbientMode?: () => void;
   onTouchStart?: (e: React.TouchEvent) => void;
   onTouchEnd?: (e: React.TouchEvent) => void;
 }
@@ -27,6 +28,7 @@ export const PlayerHeader: React.FC<PlayerHeaderProps> = ({
   onOpenDevicePicker,
   onShare,
   copied,
+  onOpenAmbientMode,
   onTouchStart,
   onTouchEnd,
 }) => {
@@ -74,30 +76,34 @@ export const PlayerHeader: React.FC<PlayerHeaderProps> = ({
           </span>
         </div>
 
-        {/* Right Action Buttons: Artwork Mode + Output Device + Share */}
+        {/* Right Action Buttons: Ambient Mode + Artwork Mode + Share Song */}
         <div className="flex items-center gap-1.5">
+          {onOpenAmbientMode && (
+            <button
+              onClick={onOpenAmbientMode}
+              className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-90 flex items-center justify-center text-aura-cyan hover:text-white transition-all shadow-sm"
+              title="Ambient Mode (Flowing Lyrics)"
+              aria-label="Ambient Mode"
+            >
+              <Sparkles className="w-4 h-4 stroke-[2]" />
+            </button>
+          )}
+
           <button
             onClick={onOpenArtworkSheet}
             className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-90 flex items-center justify-center text-white/80 hover:text-white transition-all shadow-sm"
             title={`Artwork Layout: ${artworkMode.toUpperCase()}`}
             aria-label="Artwork Size"
           >
-            {artworkMode === 'compact' ? (
+            {artworkMode === 'edge' ? (
+              <Maximize className="w-4 h-4 stroke-[2]" />
+            ) : artworkMode === 'compact' ? (
               <Minimize2 className="w-4 h-4 stroke-[2]" />
             ) : artworkMode === 'full' ? (
               <Maximize2 className="w-4 h-4 stroke-[2]" />
             ) : (
               <Square className="w-4 h-4 stroke-[2]" />
             )}
-          </button>
-
-          <button
-            onClick={onOpenDevicePicker}
-            className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.14] active:scale-90 flex items-center justify-center text-white/80 hover:text-white transition-all shadow-sm"
-            title="Output Devices"
-            aria-label="Output devices"
-          >
-            <Cast className="w-4 h-4 stroke-[2]" />
           </button>
 
           <button

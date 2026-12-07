@@ -24,6 +24,17 @@ import {
   Disc,
 } from 'lucide-react';
 
+// Security: Sanitize chat message text — strips HTML tags, encodes special chars, enforces max length.
+// This prevents stored XSS if any rendering path ever uses innerHTML or dangerouslySetInnerHTML.
+function sanitizeChatText(text: string): string {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/&(?!(?:amp|lt|gt|quot|apos);)/g, '&amp;')
+    .slice(0, 500); // hard length cap — prevents flooding
+}
+
 interface Participant {
   id: string;
   name: string;
@@ -112,7 +123,9 @@ export const SocialRoomView: React.FC = () => {
         },
         {
           onPlaybackSync: (sync) => {
-            if (sync && sync.trackId) {
+            // Security: Only accept playback sync events from the designated room host.
+            // Any participant can broadcast — client-side verification prevents non-host control.
+            if (sync && sync.trackId && sync.senderId === hostId) {
               const match = allTracks.find((t) => t.id === sync.trackId);
               if (match) {
                 playTrack(match);
@@ -123,8 +136,8 @@ export const SocialRoomView: React.FC = () => {
             setMessages((prev) => [
               ...prev,
               {
-                sender: msg.userName || 'Node Member',
-                text: msg.text,
+                sender: sanitizeChatText(msg.userName || 'Node Member'),
+                text: sanitizeChatText(msg.text || ''),
                 time: new Date(msg.timestamp || Date.now()).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
@@ -192,8 +205,8 @@ export const SocialRoomView: React.FC = () => {
         setMessages((prev) => [
           ...prev,
           {
-            sender: msg.userName || 'Node Member',
-            text: msg.text,
+            sender: sanitizeChatText(msg.userName || 'Node Member'),
+            text: sanitizeChatText(msg.text || ''),
             time: new Date(msg.timestamp || Date.now()).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit',
@@ -234,7 +247,8 @@ export const SocialRoomView: React.FC = () => {
     e.preventDefault();
     if (!chatInput.trim()) return;
 
-    const text = chatInput.trim();
+    const text = sanitizeChatText(chatInput.trim());
+    if (!text) return;
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     if (isSupabaseConfigured()) {

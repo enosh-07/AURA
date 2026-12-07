@@ -13,10 +13,16 @@ import { PlayerTransportControls } from './PlayerTransportControls';
 import { PlayerSecondaryBar } from './PlayerSecondaryBar';
 import { CompactIntegratedCard } from './CompactIntegratedCard';
 import { IntegratedLyricsPanel } from './IntegratedLyricsPanel';
+import { AmbientModeView } from './AmbientModeView';
+import { FluidAuroraMesh } from '../design-system/FluidAuroraMesh';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { extractArtworkPalette, ArtworkPalette } from '../../utils/paletteExtractor';
 import { getOptimizedArtworkUrl, generateAuraPlaceholder } from '../../utils/artworkHelper';
 import { useFeatureFlag } from '../../services/featureFlags.service';
+import { useTrackPresentation } from '../../hooks/useTrackPresentation';
+import { haptic } from '../../services/hapticService';
+import { DownloadManager } from '../../platform/downloads';
+import { isCapacitor } from '../../platform/platform';
 import {
   X,
   Disc,
@@ -26,10 +32,25 @@ import {
   Radio,
   Share2,
   Check,
+  FileText,
   Minimize2,
   Square,
   Maximize2,
+  Maximize,
   ChevronDown,
+  ChevronUp,
+  ArrowDownToLine,
+  MoreVertical,
+  Heart,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  Sparkles,
+  ListMusic,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
 } from 'lucide-react';
 
 export const FullscreenPlayer: React.FC = () => {
@@ -41,12 +62,15 @@ export const FullscreenPlayer: React.FC = () => {
   const openArtistView = useUIStore((state) => state.openArtistView);
   const openAlbumView = useUIStore((state) => state.openAlbumView);
   const setSleepTimerOpen = useUIStore((state) => state.setSleepTimerOpen);
+  const openCreditsModal = useUIStore((state) => state.openCreditsModal);
   const setDevicePickerOpen = useDeviceStore((state) => state.setDevicePickerOpen);
 
   const currentTrack = useAudioStore((state) => state.currentTrack);
   const isPlaying = useAudioStore((state) => state.isPlaying);
   const playbackContext = useAudioStore((state) => state.playbackContext);
   const actualDeliveredQuality = useAudioStore((state) => state.actualDeliveredQuality);
+  const aacProfile = useAudioStore((state) => state.aacProfile);
+  const streamingPref = useAudioStore((state) => state.streamingQualityPreference);
   const sleepTimerRemaining = useAudioStore((state) => state.sleepTimerRemaining);
   const sleepTimerAtEndOfSong = useAudioStore((state) => state.sleepTimerAtEndOfSong);
   const togglePlay = useAudioStore((state) => state.togglePlay);
@@ -72,8 +96,12 @@ export const FullscreenPlayer: React.FC = () => {
   const duration = useAudioStore((state) => state.duration);
   const seek = useAudioStore((state) => state.seek);
 
+  // Unified Presentation Hook
+  const presentation = useTrackPresentation();
+
   const [copied, setCopied] = useState(false);
   const [isAtmosphereActive, setIsAtmosphereActive] = useState(false);
+  const [isVisualizerActive, setIsVisualizerActive] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isArtworkSheetOpen, setIsArtworkSheetOpen] = useState(false);
   const [seekIndicator, setSeekIndicator] = useState<{ direction: 'forward' | 'backward'; timestamp: number } | null>(null);
@@ -87,6 +115,41 @@ export const FullscreenPlayer: React.FC = () => {
 
   const artworkMode = useSettingsStore((state) => state.appearance.nowPlayingArtworkMode || 'balanced');
   const setNowPlayingArtworkMode = useSettingsStore((state) => state.setNowPlayingArtworkMode);
+  const isAmbientModeOpen = useUIStore((state) => state.isAmbientModeOpen);
+  const setAmbientModeOpen = useUIStore((state) => state.setAmbientModeOpen);
+
+  const [isDownloaded, setIsDownloaded] = useState(false);
+
+  const handleTrackDownload = async () => {
+    if (!currentTrack) return;
+    haptic.selection();
+    try {
+      if (isCapacitor) {
+        await DownloadManager.downloadToPhone(currentTrack);
+      } else {
+        await DownloadManager.downloadToAura(currentTrack);
+      }
+      setIsDownloaded(true);
+    } catch (err) {
+      console.warn('Download error:', err);
+    }
+  };
+
+  const handleSeekScrub = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const ratio = Math.max(0, Math.min(1, clickX / rect.width));
+    seek(ratio * (duration || 100));
+  };
+
+  const formatTime = (seconds: number) => {
+    if (!seconds || isNaN(seconds) || seconds < 0) return '0:00';
+    const m = Math.floor(seconds / 60);
+    const s = Math.floor(seconds % 60);
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  };
+
+  const progressPercent = duration && duration > 0 ? (currentTime / duration) * 100 : 0;
 
   // Scroll navigation references and visibility tracking for Section A (Music Player) and Section B (Lyrics Panel)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -94,20 +157,20 @@ export const FullscreenPlayer: React.FC = () => {
   const lyricsSectionRef = useRef<HTMLDivElement | null>(null);
   const [isLyricsSectionVisible, setIsLyricsSectionVisible] = useState(false);
 
-  // Dynamically calculate responsive artwork size (Adapts to Compact, Balanced, or Full mode)
+  // Dynamically calculate responsive artwork size (Apple Music proportions)
   const [artworkSize, setArtworkSize] = useState<number>(() => {
-    if (typeof window === 'undefined') return 270;
+    if (typeof window === 'undefined') return 320;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const mode = useSettingsStore.getState().appearance.nowPlayingArtworkMode || 'balanced';
     const targetW =
       mode === 'full'
-        ? Math.min(vw * 0.92, 420)
+        ? Math.min(vw * 0.92, 400)
         : mode === 'compact'
         ? Math.min(vw * 0.50, 210)
-        : Math.min(vw * 0.72, 320);
-    const overhead = mode === 'full' ? 236 : mode === 'compact' ? 304 : 278;
-    const targetH = Math.max(120, vh - overhead);
+        : Math.min(vw * 0.88, 360);
+    const overhead = mode === 'full' ? 260 : mode === 'compact' ? 300 : 280;
+    const targetH = Math.max(160, vh - overhead);
     return Math.floor(Math.min(targetW, targetH));
   });
 
@@ -121,30 +184,34 @@ export const FullscreenPlayer: React.FC = () => {
       const safeTop = parseFloat(rootStyle.getPropertyValue('--safe-area-top')) || 0;
       const safeBottom = parseFloat(rootStyle.getPropertyValue('--safe-area-bottom')) || 0;
 
-      let targetWidthRatio = 0.72;
-      let maxWidth = 320;
-      let nonArtworkOverhead = 278; // px
+      let targetWidthRatio = 0.88;
+      let maxWidth = 360;
+      let nonArtworkOverhead = 280; // px reserved for header + 4-row playback deck
 
-      if (artworkMode === 'full') {
+      if (artworkMode === 'edge') {
+        targetWidthRatio = 1.0;
+        maxWidth = 540;
+        nonArtworkOverhead = 295;
+      } else if (artworkMode === 'full') {
         targetWidthRatio = 0.92;
-        maxWidth = 420;
-        nonArtworkOverhead = 236; // compact footer spacing allows taller art
+        maxWidth = 400;
+        nonArtworkOverhead = 270;
       } else if (artworkMode === 'compact') {
         targetWidthRatio = 0.50;
         maxWidth = 210;
-        nonArtworkOverhead = 304; // extra room for song details and controls
+        nonArtworkOverhead = 320;
       } else {
-        targetWidthRatio = 0.72;
-        maxWidth = 320;
-        nonArtworkOverhead = 278;
+        targetWidthRatio = 0.88;
+        maxWidth = 360;
+        nonArtworkOverhead = 295;
       }
 
       const targetWidth = Math.min(vw * targetWidthRatio, maxWidth);
       const totalOverhead = nonArtworkOverhead + safeTop + safeBottom;
-      const availableHeight = Math.max(120, vh - totalOverhead);
+      const availableHeight = Math.max(160, vh - totalOverhead);
 
       const optimalSize = Math.floor(Math.min(targetWidth, availableHeight));
-      const minCap = artworkMode === 'compact' ? 120 : artworkMode === 'full' ? 160 : 140;
+      const minCap = artworkMode === 'compact' ? 120 : 160;
       setArtworkSize(Math.max(minCap, Math.min(maxWidth, optimalSize)));
     };
 
@@ -200,6 +267,7 @@ export const FullscreenPlayer: React.FC = () => {
   if (!isFullscreenPlayerOpen || !currentTrack) return null;
 
   const handleMinimize = () => {
+    haptic.impactLight();
     setFullscreenPlayerOpen(false);
     setIsMoreMenuOpen(false);
     setIsArtworkSheetOpen(false);
@@ -286,7 +354,13 @@ export const FullscreenPlayer: React.FC = () => {
       return;
     }
 
-    // 2. Double-tap detection for seeking (+10s forward on right side, -10s backward on left side)
+    // 2. Vertical Swipe Up (Reveal Synchronized Lyrics without having to click)
+    if (deltaY < -40 && absY > absX * 1.2 && hasLyrics) {
+      scrollToLyrics();
+      return;
+    }
+
+    // 3. Double-tap detection for seeking (+10s forward on right side, -10s backward on left side)
     if (gestures?.doubleTapSeek !== false && absX < 15 && absY < 15) {
       const now = Date.now();
       const timeDiff = now - lastTapTimeRef.current;
@@ -315,17 +389,7 @@ export const FullscreenPlayer: React.FC = () => {
   };
 
   // Determine truthful quality label for shortcut badge
-  const qualityLabel = actualDeliveredQuality?.isGenuineLossless
-    ? 'LOSSLESS'
-    : actualDeliveredQuality?.isLossless
-    ? 'LOSSLESS'
-    : actualDeliveredQuality?.qualityTier === 'HI_RES_LOSSLESS'
-    ? 'HI-RES'
-    : actualDeliveredQuality?.qualityTier === 'HIGH'
-    ? '320k'
-    : currentTrack.codec === 'FLAC'
-    ? 'LOSSLESS'
-    : 'AUTO';
+  const qualityLabel = presentation.qualityBadgeLabel;
 
   // High-resolution artwork URL with fallback to procedural SVG
   const highResArtwork =
@@ -334,21 +398,57 @@ export const FullscreenPlayer: React.FC = () => {
 
   const hasLyrics = Boolean(lyricsState.hasSync || lyricsState.lines?.length || lyricsState.plainLyrics);
 
+  // Luminance calculation and intelligent color boosting for atmospheric depth
+  const accentRgb = palette.accentRgb || [139, 92, 246];
+  const lum = (0.299 * accentRgb[0] + 0.587 * accentRgb[1] + 0.114 * accentRgb[2]) / 255;
+  // If track art is nearly pitch black (like KGF where lum < 0.2), inject rich cinematic slate & warm amber highlights
+  const effectivePrimaryRgb =
+    lum < 0.22
+      ? [Math.max(accentRgb[0], 55), Math.max(accentRgb[1], 80), Math.max(accentRgb[2], 130)]
+      : accentRgb;
+  const effectiveSecondaryRgb =
+    lum < 0.22
+      ? [185, 110, 42]
+      : [
+          Math.round(accentRgb[0] * 0.7),
+          Math.round(accentRgb[1] * 0.5),
+          Math.min(255, Math.round(accentRgb[2] * 1.3)),
+        ];
+
   return (
     <ErrorBoundary fallbackTitle="Player Encountered an Issue" isOverlay onReset={handleMinimize}>
       <div className="fixed inset-0 z-50 flex flex-col overflow-hidden animate-in fade-in duration-300 select-none bg-[#08080c] text-white">
         {/* =========================================================================
             LAYER 1: ADAPTIVE BACKGROUND (APPLE MUSIC AMBIENT CANVAS)
-            Subtle artwork-derived ambient wash blending smoothly into dark charcoal
+            Multi-stop dynamic blurred artwork backdrop + fluid breathing mesh
             ========================================================================= */}
-        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none select-none">
+          {/* 1a. Ultra-blurred zoomed artwork backdrop */}
+          <div className="absolute -inset-16 overflow-hidden">
+            <img
+              key={currentTrack.id}
+              src={highResArtwork}
+              alt=""
+              aria-hidden="true"
+              className="w-full h-full object-cover object-center filter blur-3xl saturate-[220%] brightness-[0.50] scale-135 transition-all duration-1000 ease-out transform-gpu"
+              style={{ opacity: 0.60 }}
+            />
+          </div>
+
+          {/* 1b. Organic Living Ambient Radial Mesh with Breathing Drift */}
           <div
-            className="absolute inset-0 transition-all duration-1000"
+            className="absolute -inset-10 aura-live-gradient transition-all duration-1000 ease-out"
             style={{
-              background: `radial-gradient(circle at 50% 28%, ${palette.primary || '#8b5cf6'}26 0%, rgba(12, 13, 18, 0.88) 55%, #08080c 100%)`,
+              background: `radial-gradient(circle at 50% 30%, rgba(${effectivePrimaryRgb[0]}, ${effectivePrimaryRgb[1]}, ${effectivePrimaryRgb[2]}, 0.45) 0%, rgba(${effectiveSecondaryRgb[0]}, ${effectiveSecondaryRgb[1]}, ${effectiveSecondaryRgb[2]}, 0.25) 50%, transparent 75%)`,
             }}
           />
-          <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#08080c] via-[#08080c]/80 to-transparent" />
+
+          {/* 1c. Living Fluid Aurora Mesh (VisionOS-style dynamic depth blur) */}
+          <FluidAuroraMesh intensity="ambient" />
+
+          {/* 1d. Cinematic Top & Bottom Vignette for Razor-Sharp Contrast */}
+          <div className="absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-[#08080c]/80 via-[#08080c]/40 to-transparent" />
+          <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#08080c] via-[#08080c]/85 to-transparent" />
         </div>
 
         {/* =========================================================================
@@ -366,10 +466,28 @@ export const FullscreenPlayer: React.FC = () => {
               ======================================================================= */}
           <section
             ref={playerSectionRef}
-            className="min-h-full w-full flex flex-col justify-between shrink-0"
+            className="min-h-full w-full flex flex-col justify-between shrink-0 relative overflow-hidden"
             onTouchStart={handleGestureTouchStart}
             onTouchEnd={handleGestureTouchEnd}
           >
+            {/* 100% Full Edge Album Cover Bleed Background (Edge Mode - Image 2 Reference) */}
+            {artworkMode === 'edge' && (
+              <div className="absolute top-0 inset-x-0 h-[56%] overflow-hidden select-none pointer-events-none z-0">
+                <img
+                  src={highResArtwork}
+                  alt={`${currentTrack.title} - ${currentTrack.artist}`}
+                  className="w-full h-full object-cover object-top"
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.05) 30%, rgba(10,8,10,0.7) 65%, #0a080a 92%, #0a080a 100%)',
+                  }}
+                />
+              </div>
+            )}
+
             {/* 1. TOP HEADER */}
             <PlayerHeader
               onMinimize={handleMinimize}
@@ -381,13 +499,17 @@ export const FullscreenPlayer: React.FC = () => {
               onOpenDevicePicker={() => setDevicePickerOpen(true)}
               onShare={handleShare}
               copied={copied}
+              onOpenAmbientMode={() => setAmbientModeOpen(true)}
               onTouchStart={handleHeaderTouchStart}
               onTouchEnd={handleHeaderTouchEnd}
             />
 
-            {/* 2. MIDDLE REGION: ADAPTED TO THE THREE DISTINCT COMPOSITIONS */}
-            <main className="flex-1 flex flex-col items-center justify-center px-4 min-h-0 w-full max-w-md mx-auto my-auto py-1 sm:py-2">
-              {artworkMode === 'compact' ? (
+            {/* 2. MIDDLE REGION: ADAPTED TO THE FOUR DISTINCT COMPOSITIONS */}
+            <main className="flex-1 flex flex-col items-center justify-start px-4 min-h-0 w-full max-w-md mx-auto pt-0 pb-1 sm:pt-1 sm:pb-2 relative z-10">
+              {artworkMode === 'edge' ? (
+                /* Composition 4 - 100% EDGE COVER: Full bleed artwork top hero */
+                <div className="flex-1 w-full min-h-0 pointer-events-none" />
+              ) : artworkMode === 'compact' ? (
                 /* Composition 3 - COMPACT: Integrated Horizontal Card + Live Lyrics Snippet */
                 <CompactIntegratedCard
                   currentTrack={currentTrack}
@@ -402,95 +524,336 @@ export const FullscreenPlayer: React.FC = () => {
                     openArtistView(artistToken);
                   }}
                   onScrollToLyrics={scrollToLyrics}
+                  onOpenQualityPanel={() => setQualityPanelOpen(true)}
                 />
               ) : (
-                /* Composition 1 & 2 - FULL & BALANCED: Centred Square Hero Artwork + Track Info */
-                <div className="w-full flex flex-col items-center justify-center gap-2 sm:gap-3">
-                  <PlayerArtwork
-                    currentTrack={currentTrack}
-                    artworkSize={artworkSize}
-                    artworkMode={artworkMode}
-                    isPlaying={isPlaying}
-                    highResArtwork={highResArtwork}
-                    palettePrimary={palette.primary || '#8b5cf6'}
-                    seekIndicator={seekIndicator}
-                    isAtmosphereActive={isAtmosphereActive}
-                    reducedMotion={appearance.reducedMotion}
-                    currentTime={currentTime}
-                  />
-
-                  <div className="w-full px-2 sm:px-3">
-                    <PlayerTrackInfo
-                      currentTrack={currentTrack}
-                      isLiked={isLiked}
-                      onToggleLike={toggleLike}
-                      onOpenMoreMenu={() => setIsMoreMenuOpen(true)}
-                      onOpenArtistView={(artistToken) => {
-                        handleMinimize();
-                        openArtistView(artistToken);
-                      }}
-                      artworkMode={artworkMode}
-                    />
-                  </div>
-                </div>
+                /* Composition 1 & 2 - FULL & BALANCED: Centred Hero Artwork */
+                <PlayerArtwork
+                  currentTrack={currentTrack}
+                  artworkSize={artworkSize}
+                  artworkMode={artworkMode}
+                  isPlaying={isPlaying}
+                  highResArtwork={highResArtwork}
+                  palettePrimary={palette.primary || '#8b5cf6'}
+                  seekIndicator={seekIndicator}
+                  isAtmosphereActive={isAtmosphereActive}
+                  reducedMotion={appearance.reducedMotion}
+                  currentTime={currentTime}
+                  isVisualizerActive={isVisualizerActive}
+                  onToggleVisualizer={() => setIsVisualizerActive(!isVisualizerActive)}
+                />
               )}
             </main>
 
-            {/* 3. LOWER REGION: PROGRESS, TRANSPORT CONTROLS & SECONDARY SHORTCUTS */}
+            {/* 3. LOWER REGION: SIGNATURE PLAYBACK DECK */}
             <footer
               style={{ paddingBottom: 'max(var(--safe-area-bottom, 0px), 12px)' }}
-              className={`w-full max-w-md mx-auto px-6 flex flex-col shrink-0 transition-all duration-300 ${
-                artworkMode === 'full'
-                  ? 'gap-0.5 sm:gap-1'
-                  : artworkMode === 'compact'
-                  ? 'gap-1.5 sm:gap-2'
-                  : 'gap-1 sm:gap-1.5'
-              }`}
+              className="w-full max-w-sm sm:max-w-md mx-auto px-5 sm:px-8 flex flex-col shrink-0 gap-2 sm:gap-2.5 transition-all duration-300 relative z-10"
             >
-              {/* Waveform Seek Slider */}
-              <WaveformBar
-                showTime={true}
-                variant="minimal"
-                alwaysShowThumb={true}
-                className={artworkMode === 'full' ? 'my-0 sm:my-0.5' : 'my-0.5 sm:my-1'}
-              />
+              {artworkMode === 'edge' ? (
+                /* 100% Full Album Cover Deck - Exact Match to Reference Image 2 */
+                <div className="w-full flex flex-col gap-3 select-none">
+                  {/* Row 1: Track Info + White Download & Like Buttons */}
+                  <div className="flex items-center justify-between gap-3 w-full">
+                    <div className="flex-1 min-w-0 pr-2">
+                      <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight leading-tight truncate">
+                        {currentTrack.title}
+                      </h1>
+                      <p
+                        onClick={() => {
+                          handleMinimize();
+                          openArtistView(presentation.artistToken);
+                        }}
+                        className="text-xs sm:text-sm text-zinc-300 font-medium truncate mt-0.5 cursor-pointer hover:text-white transition-colors"
+                      >
+                        {currentTrack.artist}
+                      </p>
+                    </div>
 
-              {/* Primary Transport Controls */}
-              <PlayerTransportControls
-                isPlaying={isPlaying}
-                shuffle={shuffle}
-                repeat={repeat}
-                onTogglePlay={togglePlay}
-                onPrevTrack={prevTrack}
-                onNextTrack={nextTrack}
-                onToggleShuffle={toggleShuffle}
-                onCycleRepeat={cycleRepeat}
-                artworkMode={artworkMode}
-              />
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <button
+                        onClick={handleTrackDownload}
+                        className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all shadow-md active:scale-95 ${
+                          isDownloaded
+                            ? 'bg-emerald-400 text-black'
+                            : 'bg-white text-black hover:bg-zinc-200'
+                        }`}
+                        title={isDownloaded ? 'Downloaded' : 'Download Track'}
+                        aria-label="Download Track"
+                      >
+                        <ArrowDownToLine className="w-5 h-5 stroke-[2.4]" />
+                      </button>
 
-              {/* Secondary Shortcuts Bar */}
-              <PlayerSecondaryBar
-                onScrollToLyrics={scrollToLyrics}
-                onOpenQualityPanel={() => setQualityPanelOpen(true)}
-                onOpenAudioLab={() => setAudioLabOpen(true)}
-                onOpenQueueDrawer={() => setQueueDrawerOpen(true)}
-                onOpenDevicePicker={() => setDevicePickerOpen(true)}
-                qualityLabel={qualityLabel}
-                hasLyrics={hasLyrics}
-                artworkMode={artworkMode}
-              />
+                      <button
+                        onClick={() => {
+                          haptic.selection();
+                          toggleLike(currentTrack);
+                        }}
+                        className="w-11 h-11 rounded-2xl bg-white text-black flex items-center justify-center hover:bg-zinc-200 active:scale-95 transition-all shadow-md"
+                        title={isLiked ? 'Unlike' : 'Like'}
+                        aria-label={isLiked ? 'Unlike' : 'Like'}
+                      >
+                        <Heart
+                          className={`w-5 h-5 stroke-[2.4] ${
+                            isLiked ? 'fill-black text-black' : 'text-black'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
 
-              {/* Subtle Scroll Down Prompt for Lyrics */}
-              <div
+                  {/* Row 2: Custom Scrubber with Left Vertical Accent Bar */}
+                  <div className="w-full flex items-center select-none pt-0.5">
+                    <span className="w-1 h-7 bg-white/90 rounded-full mr-3 shrink-0" />
+                    <div
+                      onClick={handleSeekScrub}
+                      className="flex-1 flex flex-col justify-center py-2 cursor-pointer group"
+                    >
+                      <div className="relative w-full h-2.5 rounded-full bg-white/20 overflow-visible">
+                        <div
+                          className="absolute left-0 top-0 bottom-0 bg-white/70 rounded-full"
+                          style={{ width: `${progressPercent}%` }}
+                        />
+                        <div
+                          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md transition-transform group-hover:scale-125"
+                          style={{ left: `${progressPercent}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between items-center text-[11px] font-mono text-zinc-400 mt-1 select-none">
+                        <span>{formatTime(currentTime)}</span>
+                        <span>-{formatTime(Math.max(0, (duration || 0) - currentTime))}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Huge Circular Transport Controls */}
+                  <div className="flex items-center justify-center gap-6 sm:gap-8 py-1.5 w-full select-none">
+                    {/* Previous Button */}
+                    <button
+                      onClick={() => {
+                        haptic.impactLight();
+                        prevTrack();
+                      }}
+                      className="w-16 h-16 sm:w-18 sm:h-18 rounded-full bg-[#2a2428]/95 hover:bg-[#383136] active:scale-90 transition-transform flex items-center justify-center text-white border border-white/5 shadow-md"
+                      title="Previous Track"
+                      aria-label="Previous"
+                    >
+                      <SkipBack className="w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none" />
+                    </button>
+
+                    {/* Massive Central Play/Pause Button */}
+                    <button
+                      onClick={() => {
+                        haptic.impactMedium();
+                        togglePlay();
+                      }}
+                      className="w-20 h-20 sm:w-22 sm:h-22 rounded-full bg-white text-black active:scale-95 transition-transform flex items-center justify-center shadow-[0_12px_36px_rgba(0,0,0,0.7)] hover:bg-zinc-100"
+                      title={isPlaying ? 'Pause' : 'Play'}
+                      aria-label={isPlaying ? 'Pause' : 'Play'}
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-8 h-8 sm:w-9 sm:h-9 fill-current stroke-none" />
+                      ) : (
+                        <Play className="w-8 h-8 sm:w-9 sm:h-9 fill-current stroke-none ml-1" />
+                      )}
+                    </button>
+
+                    {/* Next Button */}
+                    <button
+                      onClick={() => {
+                        haptic.impactLight();
+                        nextTrack();
+                      }}
+                      className="w-16 h-16 sm:w-18 sm:h-18 rounded-full bg-[#2a2428]/95 hover:bg-[#383136] active:scale-90 transition-transform flex items-center justify-center text-white border border-white/5 shadow-md"
+                      title="Next Track"
+                      aria-label="Next"
+                    >
+                      <SkipForward className="w-7 h-7 sm:w-8 sm:h-8 fill-current stroke-none" />
+                    </button>
+                  </div>
+
+                  {/* Row 4: 6-Button Toolbar matching Image 2 */}
+                  <div className="flex items-center justify-between gap-1.5 sm:gap-2 w-full pt-1 select-none">
+                    {/* 1. Queue */}
+                    <button
+                      onClick={() => {
+                        haptic.selection();
+                        setQueueDrawerOpen(true);
+                      }}
+                      className="w-11 h-11 rounded-xl bg-black/40 border border-white/10 text-white/90 hover:text-white hover:bg-white/10 active:scale-90 transition-all flex items-center justify-center"
+                      title="Queue"
+                      aria-label="Queue"
+                    >
+                      <ListMusic className="w-5 h-5 stroke-[2]" />
+                    </button>
+
+                    {/* 2. Sleep Timer */}
+                    <button
+                      onClick={() => {
+                        haptic.selection();
+                        setSleepTimerOpen(true);
+                      }}
+                      className={`w-11 h-11 rounded-xl bg-black/40 border border-white/10 hover:bg-white/10 active:scale-90 transition-all flex items-center justify-center ${
+                        sleepTimerRemaining
+                          ? 'text-aura-cyan border-aura-cyan/40 bg-aura-cyan/10'
+                          : 'text-white/90 hover:text-white'
+                      }`}
+                      title="Sleep Timer"
+                      aria-label="Sleep Timer"
+                    >
+                      <Moon className="w-5 h-5 stroke-[2]" />
+                    </button>
+
+                    {/* 3. Audio Lab / Equalizer */}
+                    <button
+                      onClick={() => {
+                        haptic.selection();
+                        setAudioLabOpen(true);
+                      }}
+                      className="w-11 h-11 rounded-xl bg-black/40 border border-white/10 text-white/90 hover:text-white hover:bg-white/10 active:scale-90 transition-all flex items-center justify-center"
+                      title="Audio Lab & Equalizer"
+                      aria-label="Audio Lab"
+                    >
+                      <Sliders className="w-5 h-5 stroke-[2]" />
+                    </button>
+
+                    {/* 4. Shuffle */}
+                    <button
+                      onClick={() => {
+                        haptic.selection();
+                        toggleShuffle();
+                      }}
+                      className={`w-11 h-11 rounded-xl bg-black/40 border border-white/10 hover:bg-white/10 active:scale-90 transition-all flex items-center justify-center ${
+                        shuffle
+                          ? 'text-aura-cyan border-aura-cyan/40 bg-aura-cyan/10'
+                          : 'text-white/90 hover:text-white'
+                      }`}
+                      title="Shuffle"
+                      aria-label="Shuffle"
+                    >
+                      <Shuffle className="w-5 h-5 stroke-[2]" />
+                    </button>
+
+                    {/* 5. Repeat */}
+                    <button
+                      onClick={() => {
+                        haptic.selection();
+                        cycleRepeat();
+                      }}
+                      className={`w-11 h-11 rounded-xl bg-black/40 border border-white/10 hover:bg-white/10 active:scale-90 transition-all flex items-center justify-center ${
+                        repeat !== 'off'
+                          ? 'text-aura-cyan border-aura-cyan/40 bg-aura-cyan/10'
+                          : 'text-white/90 hover:text-white'
+                      }`}
+                      title="Repeat"
+                      aria-label="Repeat"
+                    >
+                      {repeat === 'one' ? (
+                        <Repeat1 className="w-5 h-5 stroke-[2]" />
+                      ) : (
+                        <Repeat className="w-5 h-5 stroke-[2]" />
+                      )}
+                    </button>
+
+                    {/* 6. More Options: Solid White Circle with 3 Black Vertical Dots */}
+                    <button
+                      onClick={() => {
+                        haptic.selection();
+                        setIsMoreMenuOpen(true);
+                      }}
+                      className="w-11 h-11 rounded-full bg-white text-black active:scale-90 transition-transform shadow-md flex items-center justify-center hover:bg-zinc-200"
+                      title="More Options"
+                      aria-label="More Options"
+                    >
+                      <MoreVertical className="w-5 h-5 stroke-[2.5]" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Apple Music Deck for 'balanced', 'full', 'compact' */
+                <>
+                  {/* Row 1: Track Info (Title, Artist, Like, More) */}
+                  {artworkMode !== 'compact' && (
+                    <div className="w-full">
+                      <PlayerTrackInfo
+                        currentTrack={currentTrack}
+                        isLiked={isLiked}
+                        onToggleLike={toggleLike}
+                        onOpenMoreMenu={() => setIsMoreMenuOpen(true)}
+                        onOpenArtistView={(artistToken) => {
+                          handleMinimize();
+                          openArtistView(artistToken);
+                        }}
+                        artworkMode={artworkMode}
+                        onOpenQualityPanel={() => setQualityPanelOpen(true)}
+                      />
+                    </div>
+                  )}
+
+                  {/* Row 2: Minimalist Scrubber Seek Slider */}
+                  <WaveformBar
+                    showTime={true}
+                    variant="minimal"
+                    alwaysShowThumb={true}
+                    className="my-0"
+                  />
+
+                  {/* Row 3: Primary Transport Controls (Play/Pause, Next, Prev, Shuffle, Repeat) */}
+                  <PlayerTransportControls
+                    isPlaying={isPlaying}
+                    shuffle={shuffle}
+                    repeat={repeat}
+                    onTogglePlay={togglePlay}
+                    onPrevTrack={prevTrack}
+                    onNextTrack={nextTrack}
+                    onToggleShuffle={toggleShuffle}
+                    onCycleRepeat={cycleRepeat}
+                    artworkMode={artworkMode}
+                  />
+
+                  {/* Row 4: Apple Music Minimal Utility Row (Lyrics, Audio Lab, Quality, Output Device, Queue) */}
+                  <PlayerSecondaryBar
+                    onScrollToLyrics={scrollToLyrics}
+                    onOpenQualityPanel={() => setQualityPanelOpen(true)}
+                    onOpenAudioLab={() => setAudioLabOpen(true)}
+                    onOpenQueueDrawer={() => setQueueDrawerOpen(true)}
+                    onOpenDevicePicker={() => setDevicePickerOpen(true)}
+                    qualityLabel={qualityLabel}
+                    hasLyrics={hasLyrics}
+                    artworkMode={artworkMode}
+                  />
+                </>
+              )}
+
+              {/* Row 5: Apple Music Style Lyrics Peek & Slide-Up Affordance */}
+              <button
+                type="button"
                 onClick={scrollToLyrics}
-                className="flex items-center justify-center gap-1 pt-1 cursor-pointer opacity-35 hover:opacity-75 transition-opacity"
-                title="Scroll down for live synchronized lyrics"
+                className="w-full flex items-center justify-between py-1.5 px-3.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] active:scale-[0.98] border border-white/5 backdrop-blur-md cursor-pointer transition-all group select-none shadow-sm"
+                title="Slide up or tap for synchronized lyrics"
+                aria-label="View synchronized lyrics"
               >
-                <span className="text-[9px] font-semibold tracking-widest uppercase font-mono">
-                  Lyrics
-                </span>
-                <ChevronDown className="w-3 h-3 animate-bounce" />
-              </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      hasLyrics
+                        ? 'bg-aura-cyan shadow-[0_0_8px_rgba(0,229,255,0.85)] animate-pulse'
+                        : 'bg-white/40'
+                    }`}
+                  />
+                  <span className="text-[11px] font-bold text-white tracking-wide uppercase font-mono leading-none">
+                    {hasLyrics ? 'Lyrics' : 'Lyrics'}
+                  </span>
+                  {hasLyrics && (
+                    <span className="text-[10px] text-zinc-400 truncate font-normal">
+                      • Slide up for synchronized lyrics
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 text-zinc-400 group-hover:text-white transition-colors shrink-0">
+                  <ChevronUp className="w-4 h-4 animate-bounce text-zinc-300" />
+                </div>
+              </button>
             </footer>
           </section>
 
@@ -551,27 +914,39 @@ export const FullscreenPlayer: React.FC = () => {
                     {artworkMode} Mode
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/40 border border-white/5">
-                  {(['compact', 'balanced', 'full'] as const).map((mode) => (
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/40 border border-white/5">
+                  {(['edge', 'full', 'balanced', 'compact'] as const).map((mode) => (
                     <button
                       key={mode}
                       onClick={() => setNowPlayingArtworkMode(mode)}
-                      className={`py-2 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                      className={`py-2 px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-all active:scale-95 ${
                         artworkMode === mode
                           ? 'bg-white text-black shadow-md font-bold'
                           : 'text-white/60 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      {mode === 'compact' && <Minimize2 className="w-3.5 h-3.5 stroke-[2.2]" />}
-                      {mode === 'balanced' && <Square className="w-3.5 h-3.5 stroke-[2.2]" />}
+                      {mode === 'edge' && <Maximize className="w-3.5 h-3.5 stroke-[2.2]" />}
                       {mode === 'full' && <Maximize2 className="w-3.5 h-3.5 stroke-[2.2]" />}
-                      <span className="capitalize">{mode}</span>
+                      {mode === 'balanced' && <Square className="w-3.5 h-3.5 stroke-[2.2]" />}
+                      {mode === 'compact' && <Minimize2 className="w-3.5 h-3.5 stroke-[2.2]" />}
+                      <span className="capitalize text-[11px] truncate">{mode}</span>
                     </button>
                   ))}
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
+                {/* Ambient Mode */}
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    setAmbientModeOpen(true);
+                  }}
+                  className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] text-left text-sm font-medium text-aura-cyan active:scale-[0.98] transition-all"
+                >
+                  <Sparkles className="w-4 h-4 text-aura-cyan" />
+                  <span>Ambient Mode</span>
+                </button>
                 {/* View Album */}
                 {currentTrack.albumId && (
                   <button
@@ -615,6 +990,18 @@ export const FullscreenPlayer: React.FC = () => {
                       ? 'Stop at End'
                       : 'Sleep Timer'}
                   </span>
+                </button>
+
+                {/* Song Credits & Liner Notes */}
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    openCreditsModal(currentTrack);
+                  }}
+                  className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] text-left text-sm font-medium text-white/90 active:scale-[0.98] transition-all"
+                >
+                  <FileText className="w-4 h-4 text-white/70" />
+                  <span>Credits & Liner Notes</span>
                 </button>
 
                 {/* Atmosphere Mode */}
@@ -698,11 +1085,18 @@ export const FullscreenPlayer: React.FC = () => {
                 {(
                   [
                     {
-                      id: 'compact',
-                      title: 'Compact',
-                      badge: 'Integrated Layout',
-                      description: 'Integrated card with live lyrics preview & expanded control room',
-                      icon: <Minimize2 className="w-5 h-5 stroke-[2.2]" />,
+                      id: 'edge',
+                      title: '100% Full Cover',
+                      badge: 'Edge Bleed • Reference UI',
+                      description: '100% edge album artwork bleed with high-contrast cinema playback controls',
+                      icon: <Maximize className="w-5 h-5 stroke-[2.2]" />,
+                    },
+                    {
+                      id: 'full',
+                      title: 'Full Artwork',
+                      badge: '90–95% Width Hero',
+                      description: 'Immersive album cover art taking full width of the screen',
+                      icon: <Maximize2 className="w-5 h-5 stroke-[2.2]" />,
                     },
                     {
                       id: 'balanced',
@@ -712,11 +1106,11 @@ export const FullscreenPlayer: React.FC = () => {
                       icon: <Square className="w-5 h-5 stroke-[2.2]" />,
                     },
                     {
-                      id: 'full',
-                      title: 'Full',
-                      badge: '90–95% Width',
-                      description: 'Immersive album cover art taking full width of the screen',
-                      icon: <Maximize2 className="w-5 h-5 stroke-[2.2]" />,
+                      id: 'compact',
+                      title: 'Compact',
+                      badge: 'Integrated Layout',
+                      description: 'Integrated card with live lyrics preview & expanded control room',
+                      icon: <Minimize2 className="w-5 h-5 stroke-[2.2]" />,
                     },
                   ] as const
                 ).map((opt) => (
@@ -758,6 +1152,17 @@ export const FullscreenPlayer: React.FC = () => {
               </div>
             </div>
           </div>
+        )}
+        {/* =========================================================================
+            AMBIENT MODE OVERLAY (FLOWING LYRICS & AMBIENT VISUALS - IMAGE 1)
+            ========================================================================= */}
+        {isAmbientModeOpen && currentTrack && (
+          <AmbientModeView
+            currentTrack={currentTrack}
+            highResArtwork={highResArtwork}
+            palette={palette}
+            onClose={() => setAmbientModeOpen(false)}
+          />
         )}
       </div>
     </ErrorBoundary>

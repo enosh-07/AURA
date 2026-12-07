@@ -211,3 +211,4 @@ All 31 test suites in `android/tests` were executed with Vitest:
   - Command: `gradlew.bat assembleDebug`
   - Result: **BUILD SUCCESSFUL in 33s** (367 actionable tasks, 0 errors).
   - Output APK: `android/android/app/build/outputs/apk/debug/app-debug.apk`.
+

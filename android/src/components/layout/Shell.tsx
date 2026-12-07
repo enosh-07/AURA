@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { useUIStore } from '../../stores/useUIStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useAnalyticsStore } from '../../stores/useAnalyticsStore';
@@ -8,34 +8,38 @@ import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { MobileNav } from './MobileNav';
 import { MiniPlayer } from '../player/MiniPlayer';
+import { DynamicIsland } from '../player/DynamicIsland';
 import { FullscreenPlayer } from '../player/FullscreenPlayer';
-import { AudioLabModal } from '../audioLab/AudioLabModal';
-import { SleepTimerModal } from '../common/SleepTimerModal';
-import { AuraCompanionModal } from '../ai/AuraCompanionModal';
-import { QueueDrawer } from '../player/QueueDrawer';
-import { CommandPalette } from '../common/CommandPalette';
-import { AuthModal } from '../auth/AuthModal';
-import { AudioQualityPanel } from '../player/AudioQualityPanel';
-import { DeviceSelectorModal } from '../player/DeviceSelectorModal';
 import { useAuthStore } from '../../stores/useAuthStore';
+import { playbackCoordinator } from '../../services/playbackCoordinator.service';
 
+// Fast Path Core Views
 import { HomeView } from '../views/HomeView';
 import { SearchView } from '../views/SearchView';
 import { LibraryView } from '../views/LibraryView';
 import { PlaylistView } from '../views/PlaylistView';
-import { InsightsView } from '../views/InsightsView';
-import { SocialRoomView } from '../views/SocialRoomView';
-import { LocalMusicStudio } from '../studio/LocalMusicStudio';
 import { ArtistView } from '../views/ArtistView';
 import { AlbumView } from '../views/AlbumView';
-import { SettingsView } from '../settings/SettingsView';
-import { DownloadsView } from '../views/DownloadsView';
-import { Mp3CutterView } from '../views/Mp3CutterView';
-import { ProfileView } from '../views/ProfileView';
-import { DownloadModal } from '../downloads/DownloadModal';
-import { useAudioStore } from '../../stores/useAudioStore';
 
-import { GuestMigrationModal } from '../common/GuestMigrationModal';
+// Code-split Secondary Heavy Views & Overlays (Lazy-Loaded for instant startup & resume)
+const InsightsView = React.lazy(() => import('../views/InsightsView').then((m) => ({ default: m.InsightsView })));
+const SettingsView = React.lazy(() => import('../settings/SettingsView').then((m) => ({ default: m.SettingsView })));
+const ProfileView = React.lazy(() => import('../views/ProfileView').then((m) => ({ default: m.ProfileView })));
+
+const AudioLabModal = React.lazy(() => import('../audioLab/AudioLabModal').then((m) => ({ default: m.AudioLabModal })));
+const SleepTimerModal = React.lazy(() => import('../common/SleepTimerModal').then((m) => ({ default: m.SleepTimerModal })));
+const AuraCompanionModal = React.lazy(() => import('../ai/AuraCompanionModal').then((m) => ({ default: m.AuraCompanionModal })));
+const QueueDrawer = React.lazy(() => import('../player/QueueDrawer').then((m) => ({ default: m.QueueDrawer })));
+const CommandPalette = React.lazy(() => import('../common/CommandPalette').then((m) => ({ default: m.CommandPalette })));
+const AuthModal = React.lazy(() => import('../auth/AuthModal').then((m) => ({ default: m.AuthModal })));
+const AudioQualityPanel = React.lazy(() => import('../player/AudioQualityPanel').then((m) => ({ default: m.AudioQualityPanel })));
+const DeviceSelectorModal = React.lazy(() => import('../player/DeviceSelectorModal').then((m) => ({ default: m.DeviceSelectorModal })));
+const AuraRewindModal = React.lazy(() => import('../insights/AuraRewindModal').then((m) => ({ default: m.AuraRewindModal })));
+const SongCreditsModal = React.lazy(() => import('../common/SongCreditsModal').then((m) => ({ default: m.SongCreditsModal })));
+const DownloadModal = React.lazy(() => import('../downloads/DownloadModal').then((m) => ({ default: m.DownloadModal })));
+const GuestMigrationModal = React.lazy(() => import('../common/GuestMigrationModal').then((m) => ({ default: m.GuestMigrationModal })));
+
+import { useAudioStore } from '../../stores/useAudioStore';
 import { realtimeSync } from '../../services/realtimeSync';
 import { registerAndroidBackButtonHandler } from '../../platform';
 
@@ -43,6 +47,10 @@ import { ErrorBoundary } from '../common/ErrorBoundary';
 
 export const Shell: React.FC = () => {
   const activeView = useUIStore((state) => state.activeView);
+  const isCommandPaletteOpen = useUIStore((state) => state.isCommandPaletteOpen);
+  const isCreditsModalOpen = useUIStore((state) => state.isCreditsModalOpen);
+  const creditsTrack = useUIStore((state) => state.creditsTrack);
+  const closeCreditsModal = useUIStore((state) => state.closeCreditsModal);
   const loadInitialData = useLibraryStore((state) => state.loadInitialData);
   const loadHistory = useAnalyticsStore((state) => state.loadHistory);
   const checkAuth = useAuthStore((state) => state.checkAuth);
@@ -59,18 +67,18 @@ export const Shell: React.FC = () => {
     let isMounted = true;
 
     async function initApp() {
-      try {
-        await checkAuth();
-      } catch (err) {
-        console.warn('Auth initialization fallback:', err);
-      }
+      // Immediately reconcile with active native ExoPlayer session if Activity recreated from Recents
+      playbackCoordinator.reconcileWithNativePlayer().catch(() => {});
+
+      // Run auth check, library hydration, history, and recommendation engine concurrently
+      await Promise.allSettled([
+        checkAuth().catch((err) => console.warn('Auth initialization fallback:', err)),
+        loadInitialData(),
+        loadHistory(),
+        useAudioStore.getState().loadRecentHistory(),
+      ]);
 
       if (isMounted) {
-        await Promise.all([
-          loadInitialData(),
-          loadHistory(),
-          useAudioStore.getState().loadRecentHistory(),
-        ]);
         useRecommendationStore.getState().initialize().catch(() => {});
       }
     }
@@ -104,21 +112,16 @@ export const Shell: React.FC = () => {
       case 'album':
         return <AlbumView />;
       case 'library':
+      case 'downloads':
+      case 'studio':
+      case 'cutter':
         return <LibraryView />;
       case 'playlist':
         return <PlaylistView />;
       case 'insights':
         return <InsightsView />;
-      case 'social':
-        return <SocialRoomView />;
-      case 'studio':
-        return <LocalMusicStudio />;
       case 'settings':
         return <SettingsView />;
-      case 'downloads':
-        return <DownloadsView />;
-      case 'cutter':
-        return <Mp3CutterView />;
       case 'profile':
         return <ProfileView />;
       default:
@@ -143,11 +146,24 @@ export const Shell: React.FC = () => {
             currentTrack
               ? 'pb-[calc(var(--mobile-nav-height,3.5rem)+var(--mini-player-height,4rem)+var(--safe-area-bottom,0px)+1rem)] md:pb-28'
               : 'pb-[calc(var(--mobile-nav-height,3.5rem)+var(--safe-area-bottom,0px)+1rem)] md:pb-12'
-          } max-w-7xl mx-auto scroll-smooth`}
-          style={{ overscrollBehaviorY: 'contain' }}
+          } max-w-7xl mx-auto`}
+          style={{
+            overscrollBehaviorY: 'contain',
+            WebkitOverflowScrolling: 'touch',
+            touchAction: 'pan-y',
+          }}
         >
           <ErrorBoundary fallbackTitle="View Failed to Render">
-            {renderView()}
+            <Suspense
+              fallback={
+                <div className="w-full py-16 flex flex-col items-center justify-center gap-3 animate-pulse">
+                  <div className="w-8 h-8 rounded-full border-2 border-aura-cyan/30 border-t-aura-cyan animate-spin" />
+                  <span className="text-xs font-mono text-white/40 tracking-wider uppercase">Loading Workspace</span>
+                </div>
+              }
+            >
+              {renderView()}
+            </Suspense>
           </ErrorBoundary>
         </main>
 
@@ -159,6 +175,11 @@ export const Shell: React.FC = () => {
           <MiniPlayer />
         </ErrorBoundary>
       </div>
+
+      {/* Floating Dynamic Island & Live Mobile Capsule */}
+      <ErrorBoundary isInline fallbackTitle="Dynamic Island">
+        <DynamicIsland />
+      </ErrorBoundary>
 
       {/* Global Modals & Overlays */}
       <ErrorBoundary
@@ -174,16 +195,26 @@ export const Shell: React.FC = () => {
       >
         <FullscreenPlayer />
       </ErrorBoundary>
-      <AudioLabModal />
-      <SleepTimerModal />
-      <AuraCompanionModal />
-      <QueueDrawer />
-      <CommandPalette />
-      <AuthModal />
-      <AudioQualityPanel />
-      <GuestMigrationModal />
-      <DownloadModal />
-      <DeviceSelectorModal />
+      <Suspense fallback={null}>
+        <AudioLabModal />
+        <SleepTimerModal />
+        <AuraCompanionModal />
+        <QueueDrawer />
+        {isCommandPaletteOpen && <CommandPalette />}
+        <AuthModal />
+        <AudioQualityPanel />
+        <GuestMigrationModal />
+        <DownloadModal />
+        <DeviceSelectorModal />
+        <AuraRewindModal />
+        {isCreditsModalOpen && (
+          <SongCreditsModal
+            isOpen={isCreditsModalOpen}
+            track={creditsTrack || currentTrack}
+            onClose={closeCreditsModal}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

@@ -12,15 +12,14 @@
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Retrieve environment variables across Vite, Next.js, and runtime environments
+// Retrieve environment variables — env vars only, no localStorage overrides for security.
+// Security: localStorage overrides are intentionally removed. An XSS attacker could set
+// aura_vite_supabase_url in localStorage to redirect all auth calls to a rogue Supabase instance,
+// capturing user credentials. Configuration must come from build-time environment variables only.
 const getEnvVar = (keys: string[]): string => {
-  if (typeof window !== 'undefined') {
-    for (const key of keys) {
-      const val = (import.meta as any).env?.[key];
-      if (val) return val;
-      const localVal = localStorage.getItem(`aura_${key.toLowerCase()}`);
-      if (localVal) return localVal;
-    }
+  for (const key of keys) {
+    const val = (import.meta as any).env?.[key];
+    if (val) return val;
   }
   return '';
 };
@@ -228,19 +227,11 @@ export const supabaseAuth = {
         return { session: data.session, error: null };
       }
 
-      // Implicit token flow
-      const accessToken = searchParams.get('access_token');
-      const refreshToken = searchParams.get('refresh_token');
-      if (accessToken && refreshToken) {
-        const { data, error } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (error) return { session: null, error };
-        return { session: data.session, error: null };
-      }
+      // Security: Implicit token flow (access_token fragment) is intentionally NOT supported.
+      // The implicit flow leaks tokens in URL history, referrer headers, and browser logs.
+      // Only PKCE authorization code flow is accepted (handled by the `code` branch above).
 
-      // If no explicit tokens or code in params, query Supabase current session
+      // If no PKCE code present, fall back to current session
       const { data } = await supabase.auth.getSession();
       return { session: data.session, error: null };
     } catch (err: any) {

@@ -23,7 +23,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AuraExoPlayerPlugin.class);
 
         super.onCreate(savedInstanceState);
-        WebView.setWebContentsDebuggingEnabled(true);
+        boolean isDebuggable = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (isDebuggable) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
 
         // Configure edge-to-edge system insets (Capacitor 8 / Android 14)
         try {
@@ -48,15 +51,21 @@ public class MainActivity extends BridgeActivity {
             Log.w(TAG, "Edge-to-edge window insets configuration fallback: " + e.getMessage());
         }
 
-        // Start embedded local Android backend
+        // Start embedded local Android backend (singleton so background playback keeps resolving streams even if Activity restarts)
         try {
-            embeddedServer = new AuraEmbeddedServer(this);
-            boolean started = embeddedServer.start();
-            if (started) {
-                AuraBackendPlugin.setServer(embeddedServer);
-                Log.i(TAG, "✓ AURA Embedded Backend started successfully on " + embeddedServer.getApiBaseUrl());
+            AuraEmbeddedServer existing = AuraBackendPlugin.getServer();
+            if (existing != null && existing.isRunning()) {
+                embeddedServer = existing;
+                Log.i(TAG, "✓ Reusing active AURA Embedded Backend on " + embeddedServer.getApiBaseUrl());
             } else {
-                Log.e(TAG, "Failed to start AURA Embedded Backend.");
+                embeddedServer = new AuraEmbeddedServer(this);
+                boolean started = embeddedServer.start();
+                if (started) {
+                    AuraBackendPlugin.setServer(embeddedServer);
+                    Log.i(TAG, "✓ AURA Embedded Backend started successfully on " + embeddedServer.getApiBaseUrl());
+                } else {
+                    Log.e(TAG, "Failed to start AURA Embedded Backend.");
+                }
             }
         } catch (Exception e) {
             Log.e(TAG, "Exception starting AURA Embedded Backend: " + e.getMessage(), e);
@@ -86,8 +95,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        if (embeddedServer != null) {
+        // Keep embedded server alive while AuraPlaybackService is playing in background
+        AuraPlaybackService svc = AuraPlaybackService.getInstance();
+        boolean isBgPlaying = svc != null && svc.getPlayer() != null && (svc.getPlayer().isPlaying() || svc.getPlayer().getPlayWhenReady());
+        if (embeddedServer != null && !isBgPlaying) {
             embeddedServer.stop();
+            AuraBackendPlugin.setServer(null);
             embeddedServer = null;
         }
         super.onDestroy();

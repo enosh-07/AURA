@@ -21,15 +21,20 @@ import {
   PlaybackContext,
   PlayTrackOptions,
   RadioSeed,
+  AacProfilePreference,
+  BluetoothCodecPreference,
+  SpatialAudioModePreference,
 } from '../types/audio';
 import { audioEngine } from '../audio/AudioEngine';
 import { apiClient, API_BASE_URL } from '../services/apiClient';
 import { useLibraryStore } from './useLibraryStore';
 import { useUIStore } from './useUIStore';
+import { useSettingsStore } from './useSettingsStore';
 import { mediaControls } from '../platform/mediaControls';
 import {
   activateBackgroundPlayback,
   registerAppLifecycleListeners,
+  setBackgroundPlaybackCallbacks,
 } from '../platform/backgroundPlayback';
 import { requestNativeAudioFocus, abandonNativeAudioFocus } from '../platform';
 import { registerDeepLinkListeners, addDeepLinkHandler } from '../platform/deepLinks';
@@ -90,6 +95,9 @@ interface AudioStoreState {
   liveStreamFormat: LiveStreamFormat | null;
   nativeEqualizerCapabilities: NativeEqualizerCapabilities | null;
   activeAudioRoute: AudioRouteInfo | null;
+  aacProfile: AacProfilePreference;
+  bluetoothCodecPreference: BluetoothCodecPreference;
+  spatialAudioMode: SpatialAudioModePreference;
   setDeviceAudioCapabilities: (caps: DeviceAudioCapabilities | null) => void;
   setLiveStreamFormat: (format: LiveStreamFormat | null) => void;
   setNativeEqualizerCapabilities: (caps: NativeEqualizerCapabilities | null) => void;
@@ -146,6 +154,9 @@ interface AudioStoreState {
   setStreamingQualityPreference: (pref: QualityPreference) => Promise<void> | void;
   setBitPerfectMode: (enabled: boolean) => void;
   setActualDeliveredQuality: (quality: DeliveredQuality | null) => void;
+  setAacProfile: (profile: AacProfilePreference) => Promise<void> | void;
+  setBluetoothCodecPreference: (pref: BluetoothCodecPreference) => void;
+  setSpatialAudioMode: (mode: SpatialAudioModePreference) => void;
   fetchQualityInfo: (trackId: string) => Promise<void>;
   fetchQualityReport: (trackId: string, requestedTier?: QualityPreference) => Promise<void>;
   switchToLosslessAlternative: (altTrackId: string) => Promise<void>;
@@ -176,8 +187,29 @@ let sleepTimerInterval: number | null = null;
 
 const initialQualityPreference: QualityPreference =
   typeof localStorage !== 'undefined'
-    ? ((localStorage.getItem('aura_streaming_quality_preference') as QualityPreference) || 'AUTO')
-    : 'AUTO';
+    ? ((localStorage.getItem('aura_streaming_quality_preference') as QualityPreference) || 'HIGH')
+    : 'HIGH';
+
+const initialAudioSettings = typeof localStorage !== 'undefined'
+  ? (() => {
+      try {
+        const raw = localStorage.getItem('aura_settings_preferences_v2');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return parsed.audio || {};
+        }
+      } catch {}
+      return {};
+    })()
+  : {};
+
+const initialAacProfile: AacProfilePreference = initialAudioSettings.aacProfile || 'aac_lc';
+const initialBluetoothCodec: BluetoothCodecPreference = initialAudioSettings.bluetoothCodecPreference || 'auto';
+const initialSpatialAudioMode: SpatialAudioModePreference = initialAudioSettings.spatialAudioMode || 'stereo';
+
+audioEngine.setAacProfile(initialAacProfile);
+audioEngine.setBluetoothCodecPreference(initialBluetoothCodec);
+audioEngine.setSpatialAudioMode(initialSpatialAudioMode);
 
 let currentPlaybackTransactionId = 0;
 
@@ -186,14 +218,14 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   isPlaying: false,
   currentTime: 0,
   duration: 0,
-  volume: 0.8,
+  volume: 1.0,
   isMuted: false,
   playbackRate: 1.0,
   queue: [],
   queueIndex: 0,
   history: [],
   shuffle: false,
-  repeat: 'all',
+  repeat: 'off',
   playOnce: false,
   sleepTimerRemaining: null,
   sleepTimerAtEndOfSong: false,
@@ -220,6 +252,9 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   liveStreamFormat: null,
   nativeEqualizerCapabilities: null,
   activeAudioRoute: null,
+  aacProfile: initialAacProfile,
+  bluetoothCodecPreference: initialBluetoothCodec,
+  spatialAudioMode: initialSpatialAudioMode,
   setDeviceAudioCapabilities: (caps) => set({ deviceAudioCapabilities: caps }),
   setLiveStreamFormat: (format) => set({ liveStreamFormat: format }),
   setNativeEqualizerCapabilities: (caps) => set({ nativeEqualizerCapabilities: caps }),
@@ -467,7 +502,23 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         console.warn('[useAudioStore] Stale playback transaction superseded after audioEngine.playTrack:', track.id);
         return;
       }
-      set({ dataUsageReport: audioEngine.getDataUsageReport() });
+      const usage = audioEngine.getDataUsageReport();
+      const currentDelivered: DeliveredQuality = {
+        codec: usage.codec || (isOnlineTrack ? 'AAC' : 'FLAC'),
+        container: isOnlineTrack ? (usage.codec === 'MP3' ? 'MP3' : 'M4A') : 'FLAC',
+        bitDepth: isOnlineTrack ? null : 16,
+        sampleRate: 44100,
+        channels: 2,
+        bitrate: usage.bitrate || (effectiveTier === 'STANDARD' ? 160 : 320),
+        qualityTier: usage.effectiveTier || effectiveTier,
+        isLossless: !isOnlineTrack && (track.codec === 'FLAC' || !!track.isLossless),
+        isGenuineLossless: !isOnlineTrack && (track.codec === 'FLAC' || !!track.isLossless),
+        validationNotes: `Direct bitstream resolution (${usage.bitrate || 320} kbps ${usage.codec || 'AAC'})`,
+      };
+      set({ 
+        dataUsageReport: usage,
+        actualDeliveredQuality: currentDelivered,
+      });
     } catch (err) {
       console.warn('[useAudioStore] playTrack failure:', err);
       throw err;
@@ -499,10 +550,15 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
     // Activate background audio on first play
     activateBackgroundPlayback().catch(() => {});
 
-    // Preload next upcoming track into native ExoPlayer lookahead playlist
-    const nextUpcoming = queueManager.getNextUpcomingTrack();
-    if (nextUpcoming) {
-      audioEngine.setNextTrack(nextUpcoming);
+    // Sync full effective queue into native ExoPlayer playlist for seamless background auto-next & Bluetooth/LockScreen controls
+    const snap = queueManager.getSnapshot();
+    if (snap.effectiveQueue.length > 1) {
+      audioEngine.syncNativeQueue(snap.effectiveQueue, track, snap.repeat, true);
+    } else {
+      const nextUpcoming = queueManager.getNextUpcomingTrack();
+      if (nextUpcoming) {
+        audioEngine.setNextTrack(nextUpcoming);
+      }
     }
   },
 
@@ -817,7 +873,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   setStreamingQualityPreference: async (pref: QualityPreference) => {
     const currentPref = get().streamingQualityPreference;
     if (pref === currentPref) {
-      // Requirement: Avoid unnecessary stream re-resolution when selected quality has not changed
+      // Avoid unnecessary stream re-resolution when selected quality has not changed
       return;
     }
 
@@ -828,7 +884,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
       }
     } catch {}
 
-    const { currentTrack, currentTime } = get();
+    const { currentTrack, currentTime, aacProfile } = get();
     if (currentTrack) {
       // Check if current track is local or offline downloaded
       let isOffline = false;
@@ -868,7 +924,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
       if (isOnlineTrack) {
         if (currentTrack.audioUrl?.includes('saavncdn.com')) {
-          const targetSuffix = effectiveTier === 'STANDARD' ? '_160.mp4' : '_320.mp4';
+          const targetSuffix = (effectiveTier === 'STANDARD' || aacProfile === 'he_aac_sbr') ? '_160.mp4' : '_320.mp4';
           signedUrl = currentTrack.audioUrl.replace(/_(160|320|96)\.mp4/, targetSuffix);
         } else {
           signedUrl = `${apiClient.getBaseUrl()}/tracks/online/${currentTrack.id}/stream?tier=${effectiveTier}`;
@@ -884,12 +940,31 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         }
       }
 
-      // Seamless re-resolve of current track preserving exact playback position
-      await audioEngine
-        .playTrack(currentTrack, { resumeTime: currentTime, signedUrl, qualityTier: effectiveTier, preference: pref })
-        .catch(console.error);
+      // Only re-resolve if the stream URL actually differs from current playback
+      if (signedUrl && signedUrl !== currentTrack.audioUrl) {
+        currentTrack.audioUrl = signedUrl;
+        await audioEngine
+          .playTrack(currentTrack, { resumeTime: currentTime, signedUrl, qualityTier: effectiveTier, preference: pref })
+          .catch(console.error);
+      }
 
-      set({ dataUsageReport: audioEngine.getDataUsageReport() });
+      const usage = audioEngine.getDataUsageReport();
+      const currentDelivered: DeliveredQuality = {
+        codec: usage.codec || (isOnlineTrack ? 'AAC' : 'FLAC'),
+        container: isOnlineTrack ? (usage.codec === 'MP3' ? 'MP3' : 'M4A') : 'FLAC',
+        bitDepth: isOnlineTrack ? null : 16,
+        sampleRate: 44100,
+        channels: 2,
+        bitrate: usage.bitrate || (effectiveTier === 'STANDARD' ? 160 : 320),
+        qualityTier: usage.effectiveTier || effectiveTier,
+        isLossless: !isOnlineTrack && (currentTrack.codec === 'FLAC' || !!currentTrack.isLossless),
+        isGenuineLossless: !isOnlineTrack && (currentTrack.codec === 'FLAC' || !!currentTrack.isLossless),
+        validationNotes: `Direct bitstream resolution (${usage.bitrate || 320} kbps ${usage.codec || 'AAC'})`,
+      };
+      set({ 
+        dataUsageReport: usage,
+        actualDeliveredQuality: currentDelivered,
+      });
       get().fetchQualityInfo(currentTrack.id);
       get().fetchQualityReport(currentTrack.id, pref);
     }
@@ -904,6 +979,82 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
   setActualDeliveredQuality: (quality: DeliveredQuality | null) => {
     set({ actualDeliveredQuality: quality });
+  },
+
+  setAacProfile: async (profile: AacProfilePreference) => {
+    set({ aacProfile: profile });
+    audioEngine.setAacProfile(profile);
+    useSettingsStore.getState().updateAudio({ aacProfile: profile });
+
+    const { currentTrack, currentTime, streamingQualityPreference } = get();
+    if (currentTrack) {
+      let isOffline = false;
+      try {
+        const localOfflineUrl = await DownloadManager.getLocalPlaybackUrl(currentTrack.id);
+        if (localOfflineUrl) isOffline = true;
+      } catch {}
+
+      const isLocal = currentTrack.isLocal || !!currentTrack.fileBlob || currentTrack.id.startsWith('local-') || isOffline;
+      const isOnlineTrack = !isLocal && !!(
+        currentTrack.isOnline ||
+        currentTrack.id.startsWith('saavn_') ||
+        currentTrack.id.startsWith('itunes_') ||
+        currentTrack.audioUrl?.includes('/online/')
+      );
+
+      if (isOnlineTrack) {
+        const effectiveTier = streamingQualityPreference === 'AUTO' ? audioEngine.getOptimalQualityForNetwork() : streamingQualityPreference;
+        let signedUrl: string | undefined;
+
+        if (currentTrack.audioUrl?.includes('saavncdn.com')) {
+          const targetSuffix = (profile === 'he_aac_sbr' || effectiveTier === 'STANDARD') ? '_160.mp4' : '_320.mp4';
+          signedUrl = currentTrack.audioUrl.replace(/_(160|320|96)\.mp4/, targetSuffix);
+        } else {
+          signedUrl = `${apiClient.getBaseUrl()}/tracks/online/${currentTrack.id}/stream?tier=${effectiveTier}`;
+        }
+
+        if (signedUrl && signedUrl !== currentTrack.audioUrl) {
+          currentTrack.audioUrl = signedUrl;
+          await audioEngine
+            .playTrack(currentTrack, { resumeTime: currentTime, signedUrl, qualityTier: effectiveTier, preference: streamingQualityPreference })
+            .catch(console.error);
+        }
+      }
+
+      const usage = audioEngine.getDataUsageReport();
+      const currentDelivered: DeliveredQuality = {
+        codec: usage.codec || (profile === 'he_aac_sbr' ? 'HE-AAC (SBR)' : profile === 'xhe_aac' ? 'xHE-AAC (DRC)' : 'AAC'),
+        container: 'M4A',
+        bitDepth: null,
+        sampleRate: 44100,
+        channels: 2,
+        bitrate: usage.bitrate || (profile === 'he_aac_sbr' ? 160 : 320),
+        qualityTier: usage.effectiveTier || streamingQualityPreference,
+        isLossless: false,
+        isGenuineLossless: false,
+        validationNotes: `AAC profile switched to ${profile} (${usage.bitrate || 320} kbps)`,
+      };
+      set({
+        dataUsageReport: usage,
+        actualDeliveredQuality: currentDelivered,
+      });
+
+      get().fetchQualityInfo(currentTrack.id);
+      get().fetchQualityReport(currentTrack.id);
+    }
+    syncPlaybackToDB();
+  },
+
+  setBluetoothCodecPreference: (pref: BluetoothCodecPreference) => {
+    set({ bluetoothCodecPreference: pref });
+    audioEngine.setBluetoothCodecPreference(pref);
+    useSettingsStore.getState().updateAudio({ bluetoothCodecPreference: pref });
+  },
+
+  setSpatialAudioMode: (mode: SpatialAudioModePreference) => {
+    set({ spatialAudioMode: mode });
+    audioEngine.setSpatialAudioMode(mode);
+    useSettingsStore.getState().updateAudio({ spatialAudioMode: mode });
   },
 
   fetchQualityInfo: async (trackId: string) => {
@@ -1084,6 +1235,8 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
   restorePlaybackFromDB: async () => {
     try {
+      // Never clobber an active playing session reconciled from native ExoPlayer on Recents/reload
+      if (get().isPlaying && get().currentTrack) return;
       const saved = await apiClient.getPlaybackState();
       if (!saved) return;
 
@@ -1106,6 +1259,17 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
         const qIdx = restoredQueue.findIndex((t) => t.id === matchedTrack.id);
 
+        const restoredShuffle = saved.playbackMode === 'shuffle';
+        const restoredRepeat: RepeatMode =
+          saved.playbackMode === 'repeat_one' ? 'one' : saved.playbackMode === 'repeat' ? 'all' : 'off';
+        const restoredPlayOnce = saved.playbackMode === 'play_once';
+
+        queueManager.setRepeat(restoredRepeat);
+        queueManager.setShuffle(restoredShuffle);
+        queueManager.setPlayOnce(restoredPlayOnce);
+        audioEngine.setRepeatMode(restoredRepeat);
+        audioEngine.setShuffleModeEnabled(restoredShuffle);
+
         set({
           currentTrack: matchedTrack,
           isPlaying: false,
@@ -1113,15 +1277,15 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
           queueIndex: qIdx !== -1 ? qIdx : 0,
           currentTime: saved.positionSec || 0,
           duration: matchedTrack.duration,
-          volume: typeof saved.volume === 'number' ? saved.volume : 0.8,
-          shuffle: saved.playbackMode === 'shuffle',
-          repeat: saved.playbackMode === 'repeat_one' ? 'one' : saved.playbackMode === 'repeat' ? 'all' : 'off',
-          playOnce: saved.playbackMode === 'play_once',
+          volume: typeof saved.volume === 'number' ? saved.volume : 1.0,
+          shuffle: restoredShuffle,
+          repeat: restoredRepeat,
+          playOnce: restoredPlayOnce,
           streamingQualityPreference: (saved.losslessTier as any) || 'AUTO',
           bitPerfectMode: !!saved.bitPerfectMode,
         });
 
-        audioEngine.setVolume(saved.volume ?? 0.8);
+        audioEngine.setVolume(saved.volume ?? 1.0);
         if (saved.bitPerfectMode) {
           audioEngine.setBitPerfectMode(true);
         }
@@ -1235,6 +1399,10 @@ audioEngine.onEndedCallback = () => {
   playbackCoordinator.handleTrackEnded();
 };
 
+audioEngine.onCrossfadeTriggerCallback = () => {
+  queueManager.advanceNextTrack('natural');
+};
+
 audioEngine.onMediaItemTransitionCallback = (event) => {
   playbackCoordinator.handleNativeTransition(event);
 };
@@ -1247,8 +1415,9 @@ audioEngine.onAudioRouteChangedCallback = (route) => {
   useAudioStore.getState().setActiveAudioRoute(route);
 };
 
-// Fallback: Bind HTML5 audio element events to state for desktop/web
+// Fallback: Bind HTML5 audio element events to state for desktop/web (guarded when ExoPlayer is active)
 audioEngine.audio.addEventListener('timeupdate', () => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   const cur = audioEngine.audio.currentTime;
   const dur = audioEngine.audio.duration;
   useAudioStore.getState().updateCurrentTime(cur);
@@ -1260,12 +1429,14 @@ audioEngine.audio.addEventListener('timeupdate', () => {
 });
 
 audioEngine.audio.addEventListener('durationchange', () => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   if (audioEngine.audio.duration && !Number.isNaN(audioEngine.audio.duration)) {
     useAudioStore.setState({ duration: audioEngine.audio.duration });
   }
 });
 
 audioEngine.audio.addEventListener('ended', () => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   const { sleepTimerAtEndOfSong, cancelSleepTimer, currentTrack } = useAudioStore.getState();
   if (currentTrack) {
     listeningEventService.onTrackEnded(currentTrack);
@@ -1274,6 +1445,8 @@ audioEngine.audio.addEventListener('ended', () => {
     cancelSleepTimer();
     audioEngine.pause();
     useAudioStore.setState({ isPlaying: false });
+  } else {
+    playbackCoordinator.handleTrackEnded();
   }
 });
 
@@ -1312,19 +1485,23 @@ queueManager.subscribe((snapshot) => {
 });
 
 audioEngine.audio.addEventListener('waiting', () => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   useAudioStore.getState().setBuffering(true);
 });
 
 audioEngine.audio.addEventListener('playing', () => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   useAudioStore.getState().setBuffering(false);
   useAudioStore.setState({ isPlaying: true });
 });
 
 audioEngine.audio.addEventListener('pause', () => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   useAudioStore.setState({ isPlaying: false });
 });
 
 audioEngine.audio.addEventListener('error', (e) => {
+  if (audioEngine.isUsingNativeExoPlayer()) return;
   console.warn('HTML5 Audio encountered an error:', e);
   const current = useAudioStore.getState().currentTrack;
   if (current) {
@@ -1345,13 +1522,17 @@ audioEngine.onPlaybackFailure = (track, error) => {
 // ---------------------------------------------------------------------------
 
 // Register app lifecycle listeners (background/foreground)
+setBackgroundPlaybackCallbacks({
+  onForeground: () => {
+    playbackCoordinator.reconcileWithNativePlayer().catch(() => {});
+  },
+});
 registerAppLifecycleListeners().catch(() => {});
 
 // Register deep link handler — navigate when aura:// links are opened
 registerDeepLinkListeners().then(() => {
   addDeepLinkHandler((route) => {
-    // Import lazily to avoid circular dependency
-    import('../stores/useUIStore').then(({ useUIStore }) => {
+    try {
       const { setActiveView, setSelectedPlaylistId, setSelectedArtistId, setSelectedAlbumId } =
         useUIStore.getState() as any;
 
@@ -1376,7 +1557,7 @@ registerDeepLinkListeners().then(() => {
           setSelectedAlbumId?.(route.id);
           break;
       }
-    }).catch(() => {});
+    } catch {}
   });
 }).catch(() => {});
 

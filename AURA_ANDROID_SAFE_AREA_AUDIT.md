@@ -114,3 +114,4 @@ $$\text{MiniPlayer.bottom} - \text{MobileNav.height} = 6\text{px} \quad (0.375\t
 $$\text{Shell.paddingBottom} - (\text{MiniPlayer.bottom} + \text{MiniPlayer.height}) = 10\text{px} \quad (1\text{rem} - 6\text{px})$$
 
 This creates consistent, predictable visual breathing room that conforms to the highest standards of native mobile application design.
+

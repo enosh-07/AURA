@@ -101,14 +101,15 @@ class CapacitorMediaControls {
 
   async setHandlers(handlers: MediaControlHandlers) {
     this.handlers = handlers;
-    // Set web media session fallback
-    this.webFallback.setHandlers(handlers);
 
     // On Android native, AuraPlaybackService is the single authoritative AndroidX Media3 MediaSession.
-    // Suppress @capgo/capacitor-media-session to prevent dual-MediaSession conflict.
+    // Return BEFORE setting navigator.mediaSession to avoid creating a competing ghost WebView MediaSession!
     if (PLATFORM === 'android') {
       return;
     }
+
+    // Set web media session fallback
+    this.webFallback.setHandlers(handlers);
 
     if (this.nativeHandlersBound) return;
     this.nativeHandlersBound = true;
@@ -140,13 +141,13 @@ class CapacitorMediaControls {
   }
 
   async update(meta: MediaMetadataUpdate) {
-    // 1. Update browser Media Session
-    this.webFallback.update(meta);
-
     // On Android native, AuraPlaybackService manages notification & Media3 metadata natively
     if (PLATFORM === 'android') {
       return;
     }
+
+    // 1. Update browser Media Session
+    this.webFallback.update(meta);
 
     // 2. Update native Android MediaSession & Foreground Notification (non-Android platforms)
     try {
@@ -174,10 +175,10 @@ class CapacitorMediaControls {
   }
 
   async destroy() {
-    this.webFallback.destroy();
     if (PLATFORM === 'android') {
       return;
     }
+    this.webFallback.destroy();
     try {
       await MediaSession.setPlaybackState({ playbackState: 'none' });
     } catch (err) {

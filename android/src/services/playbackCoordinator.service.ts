@@ -13,6 +13,7 @@
 import { Track, PlayTrackOptions } from '../types/audio';
 import { queueManager } from './queueManager.service';
 import { audioEngine } from '../audio/AudioEngine';
+import { NativeExoPlayer, checkIsExoPlayerAvailable } from '../platform/nativeExoPlayer';
 import { mediaControls } from '../platform/mediaControls';
 import { listeningEventService } from './listeningEvent.service';
 import { lyricsService } from './lyricsService';
@@ -27,6 +28,7 @@ export class PlaybackCoordinatorService {
   private activeRequestId = 0;
   private lastEndedTimestamp = 0;
   private lastManualSelectionTimestamp = 0;
+  private lastReconcileTimestamp = 0;
   private authoritativeSelectedTrackId: string | null = null;
   private readonly ENDED_DEBOUNCE_MS = 600;
 
@@ -123,29 +125,120 @@ export class PlaybackCoordinatorService {
     }, 'info');
 
     if (event.reason === 1 || event.reason === 2) {
-      // The native player has smoothly transitioned to a media item.
-      // Only advance if the transition event target matches the upcoming track
-      // or definitely differs from the currently active track.
+      // The native player smoothly transitioned to another item in the native ExoPlayer playlist.
       const upcomingTrack = queueManager.getNextUpcomingTrack();
       const currentTrack = useAudioStore.getState().currentTrack;
+
+      // Ignore if event refers to the already active track
+      if (currentTrack && ((event.mediaId && event.mediaId === currentTrack.id) || (!event.mediaId && event.title && event.title === currentTrack.title))) {
+        return;
+      }
+
       const isUpcomingTrack = !!upcomingTrack && (
         (!!event.mediaId && event.mediaId === upcomingTrack.id) ||
         (!!event.title && event.title === upcomingTrack.title) ||
-        (!event.mediaId && !event.title && event.reason === 1) ||
-        (!!currentTrack && !!event.mediaId && event.mediaId !== currentTrack.id) ||
-        (!!currentTrack && !!event.title && event.title !== currentTrack.title)
+        (!event.mediaId && !event.title && event.reason === 1)
       );
 
       if (isUpcomingTrack) {
         this.syncNativeLookaheadTransition(event.reason === 1 ? 'auto' : 'seek');
+      } else {
+        // Handle Previous button, multi-track jump, or catching up after background WebView pause
+        const reconciled = queueManager.syncToTrackById(event.mediaId, event.title);
+        if (reconciled) {
+          this.applySyncedTrackState(reconciled);
+        }
       }
     } else if (event.reason === 0) {
-      // Repeat One looped
+      // Native ExoPlayer looped via repeat mode
+      const repeatMode = queueManager.getRepeat();
       const cur = useAudioStore.getState().currentTrack;
+      const upcoming = queueManager.getNextUpcomingTrack();
+      if (repeatMode === 'off' || (repeatMode === 'all' && upcoming && cur && upcoming.id !== cur.id)) {
+        queueManager.advanceNextTrack('natural').catch(() => {});
+        return;
+      }
       if (cur) {
         useAudioStore.setState({ currentTime: 0 });
         listeningEventService.onTrackStart(cur);
       }
+    }
+  }
+
+  private applySyncedTrackState(track: Track, currentTimeSec = 0, isPlaying = true): void {
+    useAudioStore.setState((state) => ({
+      currentTrack: track,
+      currentTime: currentTimeSec,
+      duration: track.duration,
+      isPlaying,
+      isBuffering: false,
+      history: [track, ...state.history.filter((t) => t.id !== track.id)].slice(0, 50),
+      actualDeliveredQuality: null,
+      audioQualityReport: null,
+    }));
+
+    useAudioStore.getState().fetchLyricsForTrack(track);
+    listeningEventService.onTrackStart(track);
+    mediaControls.update({
+      track,
+      isPlaying,
+      positionSec: currentTimeSec,
+      durationSec: track.duration,
+    });
+  }
+
+  /**
+   * Reconciles UI/Queue state with native ExoPlayer when app returns to foreground after screen-off playback.
+   */
+  public async reconcileWithNativePlayer(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastReconcileTimestamp < 400) return;
+    this.lastReconcileTimestamp = now;
+
+    try {
+      const available = await checkIsExoPlayerAvailable();
+      if (!available) return;
+
+      const status = await NativeExoPlayer.getPlaybackStatus();
+      if (!status) return;
+
+      const storeState = useAudioStore.getState();
+      if (status.currentMediaId && status.currentMediaId !== storeState.currentTrack?.id) {
+        const matched = queueManager.syncToTrackById(status.currentMediaId);
+        if (matched) {
+          this.applySyncedTrackState(matched, status.currentTimeSec || 0, !!status.isPlaying);
+        } else if (status.title || status.isPlaying) {
+          const reconstructed: Track = {
+            id: status.currentMediaId,
+            title: status.title || 'Now Playing',
+            artist: status.artist || 'Unknown Artist',
+            album: status.album || 'AURA',
+            duration: status.durationSec && status.durationSec > 0 ? Math.round(status.durationSec) : 180,
+            genre: 'Music',
+            bpm: 120,
+            accentColor: '#00f2fe',
+            artwork: status.artwork || '',
+            audioUrl: '',
+            isOnline: true,
+          };
+          this.applySyncedTrackState(reconstructed, status.currentTimeSec || 0, !!status.isPlaying);
+        }
+      } else if (storeState.currentTrack || status.isPlaying) {
+        useAudioStore.setState({
+          isPlaying: !!status.isPlaying,
+          currentTime: status.currentTimeSec ?? storeState.currentTime,
+          duration: status.durationSec && status.durationSec > 0 ? status.durationSec : storeState.duration,
+        });
+      }
+
+      if (audioEngine.isUsingNativeExoPlayer()) {
+        const snap = queueManager.getSnapshot();
+        if (snap.effectiveQueue.length > 1 && snap.currentTrack) {
+          audioEngine.syncNativeQueue(snap.effectiveQueue, snap.currentTrack, snap.repeat);
+        }
+      }
+    } catch (err) {
+      console.warn('[PlaybackCoordinator] reconcileWithNativePlayer warning:', err);
     }
   }
 
@@ -192,10 +285,15 @@ export class PlaybackCoordinatorService {
       durationSec: upcomingTrack.duration,
     });
 
-    // Authoritative check: Preload the following track into native lookahead
-    const nextUpcoming = queueManager.getNextUpcomingTrack();
-    if (nextUpcoming) {
-      audioEngine.setNextTrack(nextUpcoming);
+    // Keep full native ExoPlayer playlist in sync (avoid truncating album queue via setNextTrack)
+    const snap = queueManager.getSnapshot();
+    if (snap.effectiveQueue.length > 1 && snap.currentTrack) {
+      audioEngine.syncNativeQueue(snap.effectiveQueue, snap.currentTrack, snap.repeat, true);
+    } else {
+      const nextUpcoming = queueManager.getNextUpcomingTrack();
+      if (nextUpcoming) {
+        audioEngine.setNextTrack(nextUpcoming);
+      }
     }
   }
 

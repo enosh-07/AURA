@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAudioStore } from '../../stores/useAudioStore';
+import { haptic } from '../../services/hapticService';
 
 export const WaveformBar: React.FC<{
   showTime?: boolean;
@@ -31,6 +32,7 @@ export const WaveformBar: React.FC<{
   }, [currentTime, optimisticSeekTime]);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
+  const lastScrubSecRef = useRef<number>(-1);
 
   const formatTime = (secs: number) => {
     if (Number.isNaN(secs) || secs < 0) return '0:00';
@@ -59,7 +61,9 @@ export const WaveformBar: React.FC<{
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     setIsScrubbing(true);
+    haptic.selection();
     const time = getPositionFromEvent(e.touches[0].clientX);
+    lastScrubSecRef.current = Math.floor(time);
     setScrubTime(time);
   };
 
@@ -67,6 +71,11 @@ export const WaveformBar: React.FC<{
     if (!isScrubbing) return;
     const time = getPositionFromEvent(e.touches[0].clientX);
     setScrubTime(time);
+    const sec = Math.floor(time);
+    if (sec !== lastScrubSecRef.current) {
+      lastScrubSecRef.current = sec;
+      haptic.tick();
+    }
   };
 
   const lastTouchEndRef = useRef(0);
@@ -76,6 +85,7 @@ export const WaveformBar: React.FC<{
     if (isScrubbing && scrubTime !== null) {
       const target = scrubTime;
       seek(target);
+      haptic.impactLight();
       setOptimisticSeekTime(target);
       if (optimisticTimerRef.current) clearTimeout(optimisticTimerRef.current);
       optimisticTimerRef.current = setTimeout(() => {
@@ -92,6 +102,7 @@ export const WaveformBar: React.FC<{
     if (!barRef.current || duration <= 0) return;
     const time = getPositionFromEvent(e.clientX);
     seek(time);
+    haptic.impactLight();
     setOptimisticSeekTime(time);
     if (optimisticTimerRef.current) clearTimeout(optimisticTimerRef.current);
     optimisticTimerRef.current = setTimeout(() => {
@@ -174,6 +185,7 @@ export const WaveformBar: React.FC<{
             <span
               onClick={(e) => {
                 e.stopPropagation();
+                haptic.selection();
                 setShowRemaining(!showRemaining);
               }}
               className="cursor-pointer active:opacity-60 transition-opacity"

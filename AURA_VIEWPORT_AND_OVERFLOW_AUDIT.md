@@ -141,3 +141,4 @@ A carousel component defines `margin: 0 -14px` and `padding: 0 14px`:
 $$W_{\text{margin-box}} = W_c + 2(14\text{px}) = 362 + 28 = 390\text{px} = W_v$$
 
 Because $W_{\text{margin-box}} \equiv W_v$, the carousel **never** exceeds the viewport boundary. Furthermore, because `<main>` enforces `overflow-x: hidden`, even if a subpixel calculation yields $390.2\text{px}$, `<main>` strictly refuses to create a horizontal scroll track. The child carousel handles its own horizontal scroll independently via `overflow-x: auto`, ensuring a flawless edge-to-edge swipe experience.
+

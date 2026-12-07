@@ -33,17 +33,9 @@ export class AICompanionService {
       console.warn('Backend AI curate failed, falling back to local engine:', e);
     }
 
-    // 2. Check custom API key if configured in localStorage
-    const customApiKey = localStorage.getItem('aura_ai_key');
-    const customProvider = localStorage.getItem('aura_ai_provider') || 'gemini';
-
-    if (customApiKey) {
-      try {
-        return await this.queryExternalAI(prompt, library, currentTrack, customApiKey, customProvider);
-      } catch (err) {
-        console.warn('External AI call failed, falling back to AURA intelligence core:', err);
-      }
-    }
+    // 2. Backend AI was the primary path. No client-side API key fallback.
+    // Security: Client-side AI API keys stored in localStorage or sent via URL are a security risk.
+    // All AI calls must route through the AURA backend (/api/v1/ai/curate) which holds keys server-side.
 
     // High-intelligence built-in natural language engine
     if (prompt.includes('study') || prompt.includes('calm') || prompt.includes('focus') || prompt.includes('code') || prompt.includes('work')) {
@@ -141,36 +133,20 @@ export class AICompanionService {
     };
   }
 
+  /**
+   * Security: Direct client-side AI API calls are disabled.
+   * All AI requests MUST route through /api/v1/ai/curate on the AURA backend,
+   * which holds API keys server-side. Storing AI keys in localStorage or
+   * sending them in GET URL params is a critical security vulnerability.
+   * @deprecated - kept as stub to avoid removing the method signature abruptly
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private async queryExternalAI(
-    prompt: string,
-    library: Track[],
-    currentTrack: Track | null,
-    apiKey: string,
-    provider: string
+    _prompt: string,
+    _library: Track[],
+    _currentTrack: Track | null
   ): Promise<AIResponse> {
-    const librarySummary = library.map((t) => `${t.title} by ${t.artist} (${t.genre}, Mood: ${t.mood})`).join('; ');
-    const systemPrompt = `You are AURA, an elite futuristic music AI companion. The user library contains: ${librarySummary}. Currently playing: ${currentTrack ? currentTrack.title : 'None'}. Return a concise, sophisticated response (under 2 sentences) and pick matching tracks.`;
-
-    if (provider === 'gemini') {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\nUser prompt: ${prompt}` }] }],
-        }),
-      });
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Session generated.';
-      return {
-        message: text,
-        suggestedTracks: library.slice(0, 3),
-      };
-    }
-
-    return {
-      message: `Connected to ${provider}. Processing request...`,
-      suggestedTracks: library.slice(0, 3),
-    };
+    throw new Error('[Security] Client-side AI API calls are disabled. Use backend /api/v1/ai/curate.');
   }
 }
 

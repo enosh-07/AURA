@@ -11,7 +11,7 @@ export interface SimplePresetDefinition {
   description: string;
   badge: string;
   isBypassed: boolean;
-  baseBands: number[]; // 10 ISO bands (32Hz to 16kHz)
+  baseBands: number[]; // 5-Band Equalizer (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
   bassBoost?: number;
   treble?: number;
   stereoWidth?: number;
@@ -25,7 +25,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Pure, uncolored bitstream without equalization or digital processing',
     badge: 'BYPASS',
     isBypassed: true,
-    baseBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    baseBands: [0, 0, 0, 0, 0],
     bassBoost: 0,
     treble: 0,
     stereoWidth: 1.0,
@@ -37,7 +37,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Balanced audiophile sound with controlled punchy bass and natural vocal presence',
     badge: 'REFERENCE',
     isBypassed: false,
-    baseBands: [3.5, 3.0, 1.5, -1.0, -0.5, 1.0, 2.5, 2.0, 3.0, 3.5],
+    baseBands: [6.0, 3.5, -1.0, 2.5, 3.5],
     bassBoost: 2.5,
     treble: 2.0,
     stereoWidth: 1.15,
@@ -49,8 +49,8 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Powerful low-frequency extension without muddying vocals or acoustic instruments',
     badge: 'BASS',
     isBypassed: false,
-    baseBands: [8.0, 7.0, 4.5, 1.5, -1.5, -1.5, 0.0, 0.5, 1.0, 1.5],
-    bassBoost: 8.5,
+    baseBands: [7.0, 5.0, 0.0, 1.0, 1.5],
+    bassBoost: 6.0,
     treble: 0.5,
     stereoWidth: 1.1,
     reverbLevel: 0.02,
@@ -61,7 +61,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Elevated vocal frequencies and intelligibility with smooth, sibilance-free highs',
     badge: 'VOCAL',
     isBypassed: false,
-    baseBands: [-3.0, -2.5, -2.5, -2.0, 1.0, 3.5, 5.0, 4.0, 1.5, -0.5],
+    baseBands: [-2.5, -1.0, 3.5, 4.0, 1.0],
     bassBoost: 0,
     treble: 1.5,
     stereoWidth: 1.05,
@@ -73,7 +73,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Carefully tuned clarity and tonal balance for strings, brass, and percussion',
     badge: 'DETAIL',
     isBypassed: false,
-    baseBands: [1.5, 2.0, 1.0, 0.0, 1.0, 2.0, 3.0, 3.5, 4.5, 6.0],
+    baseBands: [1.5, 1.0, 2.0, 3.5, 5.0],
     bassBoost: 1.0,
     treble: 3.5,
     stereoWidth: 1.25,
@@ -85,7 +85,7 @@ export const SIMPLE_PRESETS: SimplePresetDefinition[] = [
     description: 'Wider acoustic soundstage with subtle spatial expansion and depth',
     badge: 'SPATIAL',
     isBypassed: false,
-    baseBands: [2.5, 2.0, 1.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.5, 4.0],
+    baseBands: [2.5, 1.5, 1.0, 2.5, 4.0],
     bassBoost: 2.0,
     treble: 2.5,
     stereoWidth: 1.45,
@@ -105,7 +105,7 @@ export interface EQPreset {
   category?: 'Reference' | 'Genre' | 'Acoustic' | 'Spatial' | 'Custom';
   description?: string;
   eqMode?: 'graphic' | 'parametric';
-  bands: number[]; // 10 values in dB (-12 to +12)
+  bands: number[]; // 5-Band values in dB (-10 to +10)
   parametricNodes?: ParametricFilterNode[];
   bassBoost?: number;
   treble?: number;
@@ -128,11 +128,11 @@ export const DEFAULT_PARAMETRIC_NODES: ParametricFilterNode[] = [
 
 export const EQ_PRESETS: EQPreset[] = [
   {
-    name: 'Flat Studio Reference',
+    name: 'Normal',
     category: 'Reference',
-    description: 'Neutral, transparent, uncolored studio monitoring response',
+    description: 'Flat uncolored response across all 5 frequency bands',
     eqMode: 'graphic',
-    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    bands: [0, 0, 0, 0, 0],
     bassBoost: 0,
     treble: 0,
     stereoPan: 0,
@@ -143,16 +143,151 @@ export const EQ_PRESETS: EQPreset[] = [
     limiterEnabled: true,
   },
   {
-    name: 'AURA Signature Audiophile',
-    category: 'Reference',
-    description: 'Punchy low-end, scooped mids, and shimmering air with wide stage',
+    name: 'Classical',
+    category: 'Genre',
+    description: 'Rich low-end body with expressive orchestral presence and sweet airy highs',
     eqMode: 'graphic',
-    bands: [4.5, 3.5, 1.5, -1.0, -0.5, 1.0, 2.5, 3.0, 4.0, 4.5],
-    bassBoost: 3.5,
+    bands: [5.0, 3.0, -2.0, 3.0, 4.0],
+    bassBoost: 1.5,
     treble: 2.0,
     stereoPan: 0,
     stereoWidth: 1.2,
+    reverbLevel: 0.1,
+    reverbSize: 2.0,
+    compressor: { enabled: false, threshold: -20, ratio: 2, attack: 0.02, release: 0.25, knee: 10, makeupGain: 0 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Dance',
+    category: 'Genre',
+    description: 'Punchy 60Hz kick foundation, rhythmic mid-bass, and crisp high-frequency drive',
+    eqMode: 'graphic',
+    bands: [7.0, 4.0, 1.0, 4.0, 5.0],
+    bassBoost: 4.0,
+    treble: 2.5,
+    stereoPan: 0,
+    stereoWidth: 1.3,
     reverbLevel: 0.08,
+    reverbSize: 1.6,
+    compressor: { enabled: true, threshold: -18, ratio: 3.0, attack: 0.015, release: 0.2, knee: 10, makeupGain: 1.5 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Flat',
+    category: 'Reference',
+    description: 'Completely linear unity 0 dB response on all bands',
+    eqMode: 'graphic',
+    bands: [0, 0, 0, 0, 0],
+    bassBoost: 0,
+    treble: 0,
+    stereoPan: 0,
+    stereoWidth: 1.0,
+    reverbLevel: 0,
+    reverbSize: 1.5,
+    compressor: { enabled: false, threshold: -20, ratio: 2, attack: 0.02, release: 0.25, knee: 10, makeupGain: 0 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Folk',
+    category: 'Acoustic',
+    description: 'Intimate acoustic guitar warmth and clean vocal mid-presence',
+    eqMode: 'graphic',
+    bands: [3.0, 2.0, 0.0, 2.0, -1.0],
+    bassBoost: 1.0,
+    treble: 0.5,
+    stereoPan: 0,
+    stereoWidth: 1.1,
+    reverbLevel: 0.06,
+    reverbSize: 1.5,
+    compressor: { enabled: false, threshold: -20, ratio: 2, attack: 0.02, release: 0.25, knee: 10, makeupGain: 0 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Heavy Metal',
+    category: 'Genre',
+    description: 'Aggressive low-end thump, scooped 910Hz mids, and searing 3.6kHz guitar bite',
+    eqMode: 'graphic',
+    bands: [6.0, 2.0, -2.0, 4.0, 3.0],
+    bassBoost: 3.5,
+    treble: 2.0,
+    stereoPan: 0,
+    stereoWidth: 1.15,
+    reverbLevel: 0.05,
+    reverbSize: 1.4,
+    compressor: { enabled: true, threshold: -18, ratio: 3.5, attack: 0.01, release: 0.15, knee: 8, makeupGain: 2.0 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Hip Hop',
+    category: 'Genre',
+    description: 'Maximum sub-bass slam at 60Hz and 230Hz with crisp 14kHz hi-hat sheen',
+    eqMode: 'graphic',
+    bands: [8.0, 5.0, -1.0, 2.0, 3.0],
+    bassBoost: 6.0,
+    treble: 1.5,
+    stereoPan: 0,
+    stereoWidth: 1.1,
+    reverbLevel: 0.04,
+    reverbSize: 1.4,
+    compressor: { enabled: true, threshold: -20, ratio: 3.5, attack: 0.015, release: 0.2, knee: 8, makeupGain: 2.0 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Jazz',
+    category: 'Acoustic',
+    description: 'Smooth upright bass, warm piano body, and delicate ride cymbal air',
+    eqMode: 'graphic',
+    bands: [4.0, 3.0, -2.0, 3.0, 4.0],
+    bassBoost: 1.5,
+    treble: 1.5,
+    stereoPan: 0,
+    stereoWidth: 1.25,
+    reverbLevel: 0.12,
+    reverbSize: 2.0,
+    compressor: { enabled: false, threshold: -20, ratio: 2, attack: 0.02, release: 0.25, knee: 10, makeupGain: 0 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Pop',
+    category: 'Genre',
+    description: 'Enhanced vocal presence at 910Hz and 3.6kHz with tight controlled bass',
+    eqMode: 'graphic',
+    bands: [2.0, 4.0, 6.0, 3.0, -2.0],
+    bassBoost: 2.0,
+    treble: 1.0,
+    stereoPan: 0,
+    stereoWidth: 1.15,
+    reverbLevel: 0.08,
+    reverbSize: 1.6,
+    compressor: { enabled: true, threshold: -18, ratio: 2.5, attack: 0.02, release: 0.25, knee: 10, makeupGain: 1.5 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'Rock',
+    category: 'Genre',
+    description: 'Thunderous drum transients, rich 230Hz body, and cutting 3.6kHz lead guitars',
+    eqMode: 'graphic',
+    bands: [6.0, 4.0, -1.0, 3.0, 5.0],
+    bassBoost: 3.0,
+    treble: 2.5,
+    stereoPan: 0,
+    stereoWidth: 1.2,
+    reverbLevel: 0.08,
+    reverbSize: 1.6,
+    compressor: { enabled: true, threshold: -20, ratio: 3.0, attack: 0.02, release: 0.25, knee: 10, makeupGain: 1.8 },
+    limiterEnabled: true,
+  },
+  {
+    name: 'AURA Signature Audiophile',
+    category: 'Reference',
+    description: 'Balanced audiophile curve with deep 60Hz punch and shimmering 14kHz air',
+    eqMode: 'graphic',
+    bands: [6.0, 3.5, -1.0, 2.5, 3.5],
+    bassBoost: 3.0,
+    treble: 2.0,
+    stereoPan: 0,
+    stereoWidth: 1.2,
+    reverbLevel: 0.06,
     reverbSize: 1.6,
     compressor: { enabled: true, threshold: -18, ratio: 2.5, attack: 0.02, release: 0.3, knee: 12, makeupGain: 1.5 },
     limiterEnabled: true,
@@ -160,14 +295,14 @@ export const EQ_PRESETS: EQPreset[] = [
   {
     name: 'Sub-Bass Heavyweight',
     category: 'Genre',
-    description: 'Sub-bass rumble, 45Hz punch for electronic, hip-hop & bassline',
+    description: 'Massive low-end foundation for EDM, trap & bassline',
     eqMode: 'graphic',
-    bands: [7.0, 6.0, 4.5, 2.0, 0, -1.0, -1.0, 0, 1.0, 1.5],
+    bands: [9.5, 6.5, 0.0, 1.0, 1.5],
     bassBoost: 6.0,
-    treble: 0,
+    treble: 0.5,
     stereoPan: 0,
     stereoWidth: 1.1,
-    reverbLevel: 0.05,
+    reverbLevel: 0.04,
     reverbSize: 1.4,
     compressor: { enabled: true, threshold: -22, ratio: 3.5, attack: 0.015, release: 0.2, knee: 8, makeupGain: 2.0 },
     limiterEnabled: true,
@@ -175,76 +310,16 @@ export const EQ_PRESETS: EQPreset[] = [
   {
     name: 'Pristine Vocal Clarity',
     category: 'Acoustic',
-    description: 'Forward vocal presence, intelligibility & rumble suppression',
+    description: 'Clean low-end with prominent vocal focus at 910Hz and 3.6kHz',
     eqMode: 'graphic',
-    bands: [-2.0, -1.5, 0, 2.0, 3.5, 4.0, 3.0, 1.5, 0, -1.0],
+    bands: [-2.5, -1.0, 3.5, 4.0, 1.0],
     bassBoost: 0,
     treble: 1.0,
     stereoPan: 0,
     stereoWidth: 1.0,
-    reverbLevel: 0.12,
+    reverbLevel: 0.1,
     reverbSize: 1.8,
     compressor: { enabled: true, threshold: -24, ratio: 3.0, attack: 0.01, release: 0.25, knee: 12, makeupGain: 2.5 },
-    limiterEnabled: true,
-  },
-  {
-    name: 'Electronic Rave',
-    category: 'Genre',
-    description: 'Ultra-tight kicks, hyper-detailed highs & wide stereo imaging',
-    eqMode: 'graphic',
-    bands: [5.5, 4.0, 1.0, -1.5, -2.0, 1.0, 3.5, 4.5, 5.0, 5.5],
-    bassBoost: 4.0,
-    treble: 3.0,
-    stereoPan: 0,
-    stereoWidth: 1.35,
-    reverbLevel: 0.15,
-    reverbSize: 1.8,
-    compressor: { enabled: true, threshold: -16, ratio: 4.0, attack: 0.01, release: 0.15, knee: 10, makeupGain: 2.0 },
-    limiterEnabled: true,
-  },
-  {
-    name: 'Rock & Transients',
-    category: 'Genre',
-    description: 'Snare crack, driven electric guitars & energetic punch',
-    eqMode: 'graphic',
-    bands: [4.0, 3.0, 1.5, 0, -1.5, 1.5, 3.0, 3.5, 3.0, 2.0],
-    bassBoost: 2.0,
-    treble: 1.5,
-    stereoPan: 0,
-    stereoWidth: 1.15,
-    reverbLevel: 0.1,
-    reverbSize: 1.6,
-    compressor: { enabled: true, threshold: -20, ratio: 3.0, attack: 0.02, release: 0.25, knee: 10, makeupGain: 1.8 },
-    limiterEnabled: true,
-  },
-  {
-    name: 'Acoustic Strings & Jazz',
-    category: 'Acoustic',
-    description: 'Warm natural wood body, intimate room acoustic & string air',
-    eqMode: 'graphic',
-    bands: [2.0, 2.5, 1.5, 0, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5],
-    bassBoost: 1.0,
-    treble: 1.5,
-    stereoPan: 0,
-    stereoWidth: 1.25,
-    reverbLevel: 0.22,
-    reverbSize: 2.2,
-    compressor: { enabled: false, threshold: -20, ratio: 2, attack: 0.03, release: 0.3, knee: 10, makeupGain: 0 },
-    limiterEnabled: true,
-  },
-  {
-    name: 'Spatial Immersion Stage',
-    category: 'Spatial',
-    description: 'Expanded 3D soundstage, concert hall reflections & binaural warmth',
-    eqMode: 'graphic',
-    bands: [2.0, 1.5, 0.5, 0, 0.5, 1.0, 2.0, 3.0, 3.5, 4.0],
-    bassBoost: 1.5,
-    treble: 2.5,
-    stereoPan: 0,
-    stereoWidth: 1.65,
-    reverbLevel: 0.28,
-    reverbSize: 2.4,
-    compressor: { enabled: true, threshold: -18, ratio: 2.0, attack: 0.02, release: 0.35, knee: 12, makeupGain: 1.0 },
     limiterEnabled: true,
   },
 ];
@@ -308,6 +383,7 @@ interface AudioLabStoreState {
   copyCurrentToB: () => void;
 
   // Persistence & Custom Presets
+  loadStoredSettings: () => void;
   applyLoadedPreferences: (prefs: Partial<AudioLabSettings>) => void;
   loadCloudPresets: () => Promise<void>;
   saveCustomPreset: (name: string, category?: string) => Promise<boolean>;
@@ -321,7 +397,7 @@ const defaultSettings: AudioLabSettings = {
   preampGain: 0,
   midrange: 0,
   eqMode: 'graphic',
-  bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  bands: [0, 0, 0, 0, 0],
   parametricNodes: DEFAULT_PARAMETRIC_NODES,
   bassBoost: 0,
   treble: 0,
@@ -347,14 +423,30 @@ const STORAGE_KEY = 'aura_audiolab_settings_v3';
 const LEGACY_STORAGE_KEY = 'aura_audiolab_settings_v2';
 const CUSTOM_PRESETS_KEY = 'aura_audiolab_custom_presets_v2';
 
-function loadStoredSettings(): AudioLabSettings {
+export function loadStoredSettings(): AudioLabSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      let loadedBands = [0, 0, 0, 0, 0];
+      if (Array.isArray(parsed.bands)) {
+        if (parsed.bands.length === 5) {
+          loadedBands = parsed.bands.map((b: number) => Math.max(-10, Math.min(10, b)));
+        } else if (parsed.bands.length === 10) {
+          // Downsample legacy 10-band array to 5-band (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
+          loadedBands = [
+            Math.max(-10, Math.min(10, parsed.bands[1] ?? 0)), // ~64Hz -> 60Hz
+            Math.max(-10, Math.min(10, parsed.bands[3] ?? 0)), // ~250Hz -> 230Hz
+            Math.max(-10, Math.min(10, parsed.bands[5] ?? 0)), // ~1kHz -> 910Hz
+            Math.max(-10, Math.min(10, parsed.bands[7] ?? 0)), // ~4kHz -> 3.6kHz
+            Math.max(-10, Math.min(10, parsed.bands[9] ?? 0)), // ~16kHz -> 14kHz
+          ];
+        }
+      }
       return {
         ...defaultSettings,
         ...parsed,
+        bands: loadedBands,
         isSimpleMode: parsed.isSimpleMode !== undefined ? parsed.isSimpleMode : true,
         intensity: parsed.intensity || 'balanced',
         preampGain: parsed.preampGain ?? 0,
@@ -479,8 +571,8 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       const multiplier = INTENSITY_FACTORS[currentIntensity];
 
       const scaledBands = target.isBypassed
-        ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        : target.baseBands.map((b) => Math.max(-12, Math.min(12, Math.round(b * multiplier * 10) / 10)));
+        ? [0, 0, 0, 0, 0]
+        : target.baseBands.map((b) => Math.max(-10, Math.min(10, Math.round(b * multiplier * 10) / 10)));
 
       const { settings } = get();
       const updated: AudioLabSettings = {
@@ -513,7 +605,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       if (activeSimple && !activeSimple.isBypassed) {
         const multiplier = INTENSITY_FACTORS[intensity];
         const scaledBands = activeSimple.baseBands.map((b) =>
-          Math.max(-12, Math.min(12, Math.round(b * multiplier * 10) / 10))
+          Math.max(-10, Math.min(10, Math.round(b * multiplier * 10) / 10))
         );
         const updated: AudioLabSettings = {
           ...settings,
@@ -565,7 +657,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
     setBandGain: (index, gain) => {
       const { settings } = get();
       const newBands = [...settings.bands];
-      newBands[index] = Math.max(-12, Math.min(12, gain));
+      newBands[index] = Math.max(-10, Math.min(10, gain));
       const updated: AudioLabSettings = {
         ...settings,
         bands: newBands,
@@ -610,13 +702,12 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
 
     setMidrange: (mid) => {
       const { settings } = get();
-      const clamped = Math.max(-12, Math.min(12, mid));
-      // Adjust mid bands (indices 3, 4, 5, 6: 250Hz, 500Hz, 1kHz, 2kHz)
+      const clamped = Math.max(-10, Math.min(10, mid));
+      // Adjust mid band (index 2: 910Hz)
       const newBands = [...settings.bands];
-      newBands[3] = clamped * 0.7;
-      newBands[4] = clamped;
-      newBands[5] = clamped;
-      newBands[6] = clamped * 0.7;
+      if (newBands.length >= 3) {
+        newBands[2] = clamped;
+      }
 
       const updated: AudioLabSettings = {
         ...settings,
@@ -782,7 +873,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
       const { settings } = get();
       const updated: AudioLabSettings = {
         ...settings,
-        bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        bands: [0, 0, 0, 0, 0],
         bassBoost: 0,
         treble: 0,
         midrange: 0,
@@ -790,7 +881,7 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
         stereoPan: 0,
         stereoWidth: 1.0,
         reverbLevel: 0,
-        preset: 'Flat Studio Reference',
+        preset: 'Flat',
         isBypassed: false,
       };
       set({ settings: updated });
@@ -833,6 +924,12 @@ export const useAudioLabStore = create<AudioLabStoreState>((set, get) => {
           stateB: { ...settings },
         },
       });
+    },
+
+    loadStoredSettings: () => {
+      const loaded = loadStoredSettings();
+      set({ settings: loaded, playbackMode: loaded.isBypassed ? 'clean' : 'enhanced' });
+      audioEngine.applyAudioLabSettings(loaded);
     },
 
     applyLoadedPreferences: (prefs) => {

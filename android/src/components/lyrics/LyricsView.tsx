@@ -133,22 +133,16 @@ export const LyricsView: React.FC<{ isEmbedded?: boolean }> = ({ isEmbedded = fa
                 ref={isActive ? activeLineRef : null}
                 onClick={() => seek(line.time)}
                 title={`Seek to ${Math.floor(line.time / 60)}:${Math.floor(line.time % 60).toString().padStart(2, '0')}`}
-                className={`flex flex-col items-center text-center transition-all duration-300 cursor-pointer max-w-2xl select-none px-4 py-2 rounded-2xl ${
-                  isActive
-                    ? 'scale-105 drop-shadow-[0_0_25px_rgba(0,242,254,0.7)]'
-                    : isPast
-                    ? 'opacity-60 hover:opacity-100'
-                    : 'opacity-40 hover:opacity-80'
-                }`}
+                className="flex flex-col items-center text-center transition-colors duration-200 cursor-pointer max-w-2xl select-none px-4 py-1.5 rounded-xl hover:bg-white/[0.04]"
               >
                 {/* Primary Lyric Line */}
                 <p
-                  className={`text-center font-bold tracking-tight transition-colors ${
+                  className={`text-center tracking-normal leading-relaxed transition-colors ${
                     isActive
-                      ? 'text-aura-cyan text-xl sm:text-2xl font-black'
+                      ? 'text-white text-lg sm:text-xl font-bold'
                       : isPast
-                      ? 'text-slate-300 text-sm sm:text-base'
-                      : 'text-slate-500 text-sm sm:text-base'
+                      ? 'text-slate-300/70 text-sm sm:text-base font-medium'
+                      : 'text-slate-300/80 text-sm sm:text-base font-medium'
                   }`}
                 >
                   {primaryText || '♪'}
@@ -157,12 +151,10 @@ export const LyricsView: React.FC<{ isEmbedded?: boolean }> = ({ isEmbedded = fa
                 {/* Secondary Lyric Line (Dual Mode) */}
                 {currentMode === 'dual' && secondaryText && (
                   <p
-                    className={`mt-1 text-center text-xs sm:text-sm font-medium tracking-normal transition-colors ${
+                    className={`mt-1 text-center text-xs sm:text-sm font-normal tracking-normal transition-colors ${
                       isActive
-                        ? 'text-[#c084fc] opacity-95'
-                        : isPast
-                        ? 'text-purple-300/60'
-                        : 'text-purple-400/40'
+                        ? 'text-slate-300'
+                        : 'text-slate-400/75'
                     }`}
                   >
                     {secondaryText}

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useRecommendationStore } from '../../stores/useRecommendationStore';
 import { useUIStore } from '../../stores/useUIStore';
+import { haptic } from '../../services/hapticService';
 
 export const InsightsView: React.FC = () => {
   const setActiveView = useUIStore((state) => state.setActiveView);
@@ -126,6 +127,41 @@ export const InsightsView: React.FC = () => {
         /* AURA REPLAY EXPERIENCE                                       */
         /* ============================================================ */
         <div className="flex flex-col gap-6 animate-in fade-in duration-300">
+          {/* Interactive AURA REWIND Stories Banner */}
+          <div
+            onClick={() => {
+              haptic.impactMedium();
+              useUIStore.getState().setRewindOpen(true);
+            }}
+            className="relative w-full rounded-3xl p-5 sm:p-6 overflow-hidden bg-gradient-to-r from-cyan-600/30 via-purple-600/30 to-pink-600/30 border border-white/15 cursor-pointer shadow-xl hover:border-white/30 transition-all group active:scale-[0.99]"
+          >
+            <div className="relative z-10 flex items-center justify-between gap-4">
+              <div className="flex flex-col gap-1 text-left">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-aura-cyan animate-pulse" />
+                  <span className="text-[10px] font-mono font-bold tracking-widest uppercase text-cyan-300">
+                    IMMERSIVE AUDIO STORIES
+                  </span>
+                </div>
+                <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+                  AURA REWIND 2026
+                </h3>
+                <p className="text-xs text-white/70 max-w-sm">
+                  Discover your top tracks, total high-res minutes, and your personalized Sonic Archetype.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="hidden sm:inline-block text-xs font-bold text-white bg-white/20 px-3 py-1.5 rounded-full backdrop-blur-md">
+                  Launch Stories
+                </span>
+                <div className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Editorial Replay Hero */}
           <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#181a24] via-[#121319] to-[#0c0d12] border border-white/10 p-6 sm:p-8 flex flex-col justify-between gap-6 shadow-2xl">
             <div className="absolute -left-10 -top-10 w-80 h-80 rounded-full bg-[var(--aura-accent,#00e5ff)]/15 blur-[100px] pointer-events-none" />

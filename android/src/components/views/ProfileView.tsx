@@ -339,62 +339,31 @@ export const ProfileView: React.FC = () => {
         </div>
       </div>
 
-      {/* KPI Stats Ribbon */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="p-4 rounded-2xl bg-[#141210] border border-white/[0.06] flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between text-[#8f867e]">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Listening</span>
-            <Clock className="w-4 h-4 text-[#f3c5a6]" />
-          </div>
-          <div className="mt-2">
-            <span className="text-2xl font-black text-white">{stats?.totalListeningHours || 0}</span>
-            <span className="text-xs text-[#8f867e] ml-1 font-mono">hours</span>
-          </div>
+      {/* KPI Stats Ribbon - Streamlined Mobile Bar */}
+      <div className="flex items-center justify-between gap-1 p-3 sm:p-4 rounded-2xl bg-[#141210] border border-white/[0.06] shadow-sm overflow-x-auto scrollbar-none">
+        <div className="flex flex-col items-center flex-1 min-w-[65px]">
+          <span className="text-[10px] text-[#8f867e] font-semibold uppercase tracking-wider">Listening</span>
+          <span className="text-base sm:text-lg font-black text-white mt-0.5">{stats?.totalListeningHours || 0}h</span>
         </div>
-
-        <div className="p-4 rounded-2xl bg-[#141210] border border-white/[0.06] flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between text-[#8f867e]">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Favorites</span>
-            <Heart className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="mt-2">
-            <span className="text-2xl font-black text-white">{stats?.likedSongsCount || 0}</span>
-            <span className="text-xs text-[#8f867e] ml-1 font-mono">liked</span>
-          </div>
+        <div className="w-[1px] h-6 bg-white/[0.08]" />
+        <div className="flex flex-col items-center flex-1 min-w-[65px]">
+          <span className="text-[10px] text-[#8f867e] font-semibold uppercase tracking-wider">Favorites</span>
+          <span className="text-base sm:text-lg font-black text-rose-400 mt-0.5">{stats?.likedSongsCount || 0}</span>
         </div>
-
-        <div className="p-4 rounded-2xl bg-[#141210] border border-white/[0.06] flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between text-[#8f867e]">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Playlists</span>
-            <ListMusic className="w-4 h-4 text-aura-cyan" />
-          </div>
-          <div className="mt-2">
-            <span className="text-2xl font-black text-white">{stats?.playlistsCount || 0}</span>
-            <span className="text-xs text-[#8f867e] ml-1 font-mono">curated</span>
-          </div>
+        <div className="w-[1px] h-6 bg-white/[0.08]" />
+        <div className="flex flex-col items-center flex-1 min-w-[65px]">
+          <span className="text-[10px] text-[#8f867e] font-semibold uppercase tracking-wider">Playlists</span>
+          <span className="text-base sm:text-lg font-black text-[var(--aura-accent,#00e5ff)] mt-0.5">{stats?.playlistsCount || 0}</span>
         </div>
-
-        <div className="p-4 rounded-2xl bg-[#141210] border border-white/[0.06] flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between text-[#8f867e]">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Sonic Streak</span>
-            <Flame className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="mt-2">
-            <span className="text-2xl font-black text-white">{stats?.streakDays || 1}</span>
-            <span className="text-xs text-[#8f867e] ml-1 font-mono">days</span>
-          </div>
+        <div className="w-[1px] h-6 bg-white/[0.08]" />
+        <div className="flex flex-col items-center flex-1 min-w-[65px]">
+          <span className="text-[10px] text-[#8f867e] font-semibold uppercase tracking-wider">Streak</span>
+          <span className="text-base sm:text-lg font-black text-amber-400 mt-0.5">{stats?.streakDays || 1}d</span>
         </div>
-
-        <div className="col-span-2 sm:col-span-1 p-4 rounded-2xl bg-[#141210] border border-white/[0.06] flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between text-[#8f867e]">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Top Taste</span>
-            <Disc className="w-4 h-4 text-purple-400" />
-          </div>
-          <div className="mt-2 truncate">
-            <span className="text-base font-bold text-white truncate block">
-              {stats?.favoriteGenre || 'Lossless'}
-            </span>
-          </div>
+        <div className="w-[1px] h-6 bg-white/[0.08]" />
+        <div className="flex flex-col items-center flex-1 min-w-[65px]">
+          <span className="text-[10px] text-[#8f867e] font-semibold uppercase tracking-wider">Top Vibe</span>
+          <span className="text-xs font-black text-purple-400 truncate max-w-[80px] mt-1">{stats?.favoriteGenre || 'Lossless'}</span>
         </div>
       </div>
 

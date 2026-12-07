@@ -80,6 +80,18 @@ interface AuthState {
   syncPreferences: (prefs: Partial<UserProfile['preferences']>) => Promise<void>;
 }
 
+const handleUserSessionSet = (user: UserProfile) => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('aura_active_user_id', user.id);
+      const guestId = localStorage.getItem('aura_persistent_guest_id');
+      if (guestId && guestId !== user.id) {
+        apiClient.migrateGuestData(guestId, user.id).catch(console.warn);
+      }
+    }
+  } catch {}
+};
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isAuthenticated: false,
@@ -111,6 +123,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             email: sbUser.email || email,
             avatarUrl: sbUser.user_metadata?.avatar_url,
           };
+          handleUserSessionSet(formattedUser);
           set({
             user: formattedUser,
             isAuthenticated: true,
@@ -120,12 +133,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           });
           useLibraryStore.getState().syncUserData().catch(console.error);
           useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
+          try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
           return true;
         }
       }
 
       // 2. Fallback to API Client
       const data = await apiClient.login(email, password);
+      try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
+      if (data.user) {
+        handleUserSessionSet(data.user);
+      }
       set({
         user: data.user,
         isAuthenticated: true,
@@ -138,6 +156,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       useLibraryStore.getState().syncUserData().catch(console.error);
       useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
+      try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
       return true;
     } catch (err: any) {
       set({
@@ -174,6 +193,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             error: null,
           });
           if (session) {
+            handleUserSessionSet(formattedUser);
             useLibraryStore.getState().syncUserData().catch(console.error);
             useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
           }
@@ -183,6 +203,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       // 2. Fallback to API Client
       const data = await apiClient.register(name, email, password);
+      if (data.user) {
+        handleUserSessionSet(data.user);
+      }
       set({
         user: data.user,
         isAuthenticated: true,
@@ -195,6 +218,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       useLibraryStore.getState().syncUserData().catch(console.error);
       useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
+      try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
       return true;
     } catch (err: any) {
       set({
@@ -236,6 +260,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       if (isSupabaseConfigured()) {
         const { url, error } = await supabaseAuth.signInWithGoogle();
+        if (error) throw error;
         const { Capacitor } = await import('@capacitor/core');
         const isCapacitorNative =
           Capacitor.isNativePlatform() ||
@@ -244,10 +269,34 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isCapacitor ||
           (typeof window !== 'undefined' && Boolean((window as any).Capacitor?.isNativePlatform?.()));
 
-        if (isCapacitorNative && url) {
+        if (isCapacitorNative) {
+          if (!url) {
+            throw new Error('Could not initialize Google sign-in URL.');
+          }
           try {
             const { Browser } = await import('@capacitor/browser');
-            await Browser.open({ url, windowName: '_system' });
+            let finishHandle: { remove: () => Promise<void> } | null = null;
+            try {
+              finishHandle = await Browser.addListener('browserFinished', () => {
+                finishHandle?.remove().catch(() => {});
+                setTimeout(() => {
+                  const st = useAuthStore.getState();
+                  if (
+                    !st.isAuthenticated &&
+                    !_isProcessingOAuthCallback &&
+                    st.notificationMessage === 'Complete Google sign-in in your browser...'
+                  ) {
+                    useAuthStore.setState({
+                      isLoading: false,
+                      notificationMessage: null,
+                      error:
+                        'Google sign-in did not redirect back to AURA. Ensure "aura://auth/callback" is added to Redirect URLs in Supabase Auth settings.',
+                    });
+                  }
+                }, 1500);
+              });
+            } catch {}
+            await Browser.open({ url });
           } catch (browserErr) {
             console.warn('[useAuthStore] Browser plugin open failed, using AuraBackend/window.open fallback:', browserErr);
             const cap = (window as any).Capacitor;
@@ -319,6 +368,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: () => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('aura_active_user_id');
+      }
+    } catch {}
     if (isSupabaseConfigured()) {
       supabaseAuth.signOut().catch(console.error);
     }
@@ -351,6 +405,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             email: session.user.email || '',
             avatarUrl: session.user.user_metadata?.avatar_url,
           };
+          handleUserSessionSet(formattedUser);
           set({ user: formattedUser, isAuthenticated: true });
           useLibraryStore.getState().syncUserData().catch(console.error);
           useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
@@ -360,6 +415,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const user = await apiClient.getMe();
       if (user) {
+        handleUserSessionSet(user);
         set({ user, isAuthenticated: true });
         if (user.preferences) {
           applyUserPreferencesToStores(user.preferences);
@@ -435,6 +491,7 @@ async function handleOAuthSessionPayload(params: URLSearchParams | string): Prom
         email: session.user.email || '',
         avatarUrl: session.user.user_metadata?.avatar_url,
       };
+      handleUserSessionSet(formattedUser);
       useAuthStore.setState({
         user: formattedUser,
         isAuthenticated: true,
@@ -445,6 +502,7 @@ async function handleOAuthSessionPayload(params: URLSearchParams | string): Prom
       });
       useLibraryStore.getState().syncUserData().catch(console.error);
       useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
+      try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
       return true;
     } else {
       useAuthStore.setState({ isLoading: false });
@@ -475,6 +533,7 @@ if (isSupabaseConfigured()) {
           email: session.user.email || '',
           avatarUrl: session.user.user_metadata?.avatar_url,
         };
+        handleUserSessionSet(formattedUser);
         useAuthStore.setState({
           user: formattedUser,
           isAuthenticated: true,

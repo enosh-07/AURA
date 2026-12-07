@@ -10,6 +10,13 @@ export interface PlaybackStatus {
   bufferedAheadSec: number;
   playbackState: 'IDLE' | 'BUFFERING' | 'READY' | 'ENDED';
   audioSessionId?: number;
+  currentMediaId?: string;
+  currentIndex?: number;
+  mediaItemCount?: number;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artwork?: string;
 }
 
 export interface PositionUpdateEvent {
@@ -166,6 +173,18 @@ export interface AuraExoPlayerPluginInterface {
     album?: string;
     artwork?: string;
   }): Promise<{ preloaded: boolean; mediaId?: string; title?: string }>;
+  setPlaylistQueue(options: {
+    tracks: Array<{
+      url: string;
+      mediaId: string;
+      title: string;
+      artist: string;
+      album?: string;
+      artwork?: string;
+    }>;
+    currentMediaId: string;
+    repeatMode?: 'off' | 'one' | 'all';
+  }): Promise<{ synced: boolean; count: number; currentIndex?: number }>;
   setRepeatMode(options: { mode: 'off' | 'one' | 'all' }): Promise<{ repeatMode: string }>;
   setShuffleModeEnabled(options: { enabled: boolean }): Promise<{ shuffleModeEnabled: boolean }>;
   release(): Promise<{ released: boolean }>;

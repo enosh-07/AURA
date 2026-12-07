@@ -46,6 +46,127 @@ export interface LyricsState {
 export type QualityTier = 'STANDARD' | 'HIGH' | 'LOSSLESS' | 'HI_RES_LOSSLESS';
 export type QualityPreference = 'AUTO' | 'STANDARD' | 'HIGH' | 'LOSSLESS' | 'HI_RES_LOSSLESS';
 
+export type AacProfilePreference = 'aac_lc' | 'xhe_aac' | 'alac_lossless' | 'he_aac_sbr';
+export type BluetoothCodecPreference = 'auto' | 'ldac' | 'aptx_adaptive' | 'lc3_le' | 'aac_standard';
+export type SpatialAudioModePreference = 'stereo' | 'dolby_atmos_binaural';
+
+export interface AacProfileOption {
+  id: AacProfilePreference;
+  name: string;
+  shortLabel: string;
+  description: string;
+  bitrateRange: string;
+  techBadge: string;
+  features: string[];
+}
+
+export interface BluetoothCodecOption {
+  id: BluetoothCodecPreference;
+  name: string;
+  badge: string;
+  bitrate: string;
+  description: string;
+}
+
+export interface SpatialAudioOption {
+  id: SpatialAudioModePreference;
+  name: string;
+  badge: string;
+  description: string;
+}
+
+export const AAC_PROFILE_OPTIONS: AacProfileOption[] = [
+  {
+    id: 'aac_lc',
+    name: 'AAC-LC (Studio Master)',
+    shortLabel: 'AAC-LC 320k',
+    description: 'Industry-standard studio reference profile. Uncompressed treble spectrum up to 20–22 kHz with pristine dynamic range and zero perceptual smearing.',
+    bitrateRange: '320 kbps (Max Stream)',
+    techBadge: 'STUDIO MASTER',
+    features: ['Full 20–22 kHz Treble Extension', 'Direct MPEG-4 Container (.m4a/.mp4)', 'Transparent Perceptual Fidelity'],
+  },
+  {
+    id: 'xhe_aac',
+    name: 'xHE-AAC (Extended HE-AAC)',
+    shortLabel: 'xHE-AAC + DRC',
+    description: 'Modern upgraded AAC featuring MPEG-D Dynamic Range Control (DRC) and intelligent loudness normalization (-14 LUFS). Delivers vocal clarity without clipping.',
+    bitrateRange: '128 – 320 kbps (Adaptive)',
+    techBadge: 'MPEG-D DRC & NORMALIZATION',
+    features: ['MPEG-D DRC Loudness Control', 'Speech & Vocal Presence Clarity', 'Zero-Clipping Dynamics Normalization'],
+  },
+  {
+    id: 'alac_lossless',
+    name: 'ALAC (Apple Lossless M4A Master)',
+    shortLabel: 'ALAC Lossless',
+    description: 'Apple Lossless Audio Codec in MP4/M4A container. Byte-identical bit-perfect reproduction for local audio vault files and pristine studio masters.',
+    bitrateRange: 'Up to 24-bit / 192 kHz',
+    techBadge: 'BIT-PERFECT MASTER',
+    features: ['Bit-Identical Reconstruction', 'Lossless M4A Stream Compatibility', 'Direct Hardware DAC Pass-Through'],
+  },
+  {
+    id: 'he_aac_sbr',
+    name: 'HE-AAC v1/v2 (SBR Data Saver)',
+    shortLabel: 'HE-AAC SBR',
+    description: 'High-Efficiency AAC utilizing Spectral Band Replication (SBR) and Parametric Stereo. Cuts data usage by ~60% while maintaining crisp perceived clarity.',
+    bitrateRange: '96 – 160 kbps (Data Saver)',
+    techBadge: 'SBR DATA SAVER',
+    features: ['Spectral Band Replication (SBR)', '60%+ Cellular Bandwidth Savings', 'Optimized for Mobile Roaming'],
+  },
+];
+
+export const BLUETOOTH_CODEC_OPTIONS: BluetoothCodecOption[] = [
+  {
+    id: 'auto',
+    name: 'Auto (System Negotiated)',
+    badge: 'SYSTEM DEFAULT',
+    bitrate: 'Dynamic A2DP',
+    description: 'Android OS and connected earbuds negotiate the optimal supported wireless codec automatically.',
+  },
+  {
+    id: 'ldac',
+    name: 'Sony LDAC Prioritized',
+    badge: '990 kbps HI-RES',
+    bitrate: '990 / 660 / 330 kbps @ 24-bit/96kHz',
+    description: 'Prioritizes maximum 990 kbps transmission bandwidth. Sized for Sony WH/WF-1000XM, Technics, and Hi-Res wireless audio gear.',
+  },
+  {
+    id: 'aptx_adaptive',
+    name: 'Qualcomm aptX Adaptive',
+    badge: '24-BIT / 96kHz',
+    bitrate: '279 – 860 kbps (Dynamic)',
+    description: 'Dynamically adapts bitrates with ultra-low latency for cinema, gaming, and Sennheiser/Bose wireless headphones.',
+  },
+  {
+    id: 'lc3_le',
+    name: 'LC3plus / Bluetooth LE Audio',
+    badge: 'NEXT-GEN LE AUDIO',
+    bitrate: '160 – 345 kbps',
+    description: 'Next-generation low-complexity communication codec. High fidelity at lower power consumption for Bluetooth 5.2+ LE Audio devices.',
+  },
+  {
+    id: 'aac_standard',
+    name: 'Bluetooth AAC-LC High Bitrate',
+    badge: '256 / 320 kbps AAC',
+    bitrate: '256 – 320 kbps VBR/CBR',
+    description: 'Universal high-quality wireless standard optimized for Apple AirPods, Beats, and premium multi-platform Bluetooth headphones.',
+  },
+];
+
+export const SPATIAL_AUDIO_OPTIONS: SpatialAudioOption[] = [
+  {
+    id: 'stereo',
+    name: 'Direct Reference Stereo (2.0)',
+    badge: 'BIT-PERFECT 2.0',
+    description: 'Pure 2-channel audio path directly to drivers with zero phase modification or virtualization.',
+  },
+  {
+    id: 'dolby_atmos_binaural',
+    name: 'AURA 3D Binaural Spatial Soundstage',
+    badge: 'DOLBY ATMOS BINAURAL',
+    description: 'Virtualizes a 3D surround soundstage for any headphones using psychoacoustic HRTF acoustic crossfeed and subtle room reverberation.',
+  },
+];
+
 export interface AudioVariant {
   id: string;
   trackId: string;
@@ -240,6 +361,7 @@ export interface Playlist {
   trackIds: string[];
   createdAt: string;
   isCustom?: boolean;
+  tracks?: Track[];
 }
 
 export interface Album {
@@ -310,7 +432,7 @@ export interface AudioLabSettings {
   preampGain?: number; // -12 to +12 dB
   midrange?: number; // -12 to +12 dB
   eqMode?: 'graphic' | 'parametric';
-  bands: number[]; // 10 bands: 32Hz, 64Hz, 125Hz, 250Hz, 500Hz, 1kHz, 2kHz, 4kHz, 8kHz, 16kHz (-12 to +12 dB)
+  bands: number[]; // 5-Band Equalizer: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz (-10 to +10 dB)
   parametricNodes?: ParametricFilterNode[];
   bassBoost: number; // 0 to +12 dB
   treble: number; // -12 to +12 dB

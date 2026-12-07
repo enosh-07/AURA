@@ -30,6 +30,151 @@ export class TrackIntelligenceService {
     return TrackIntelligenceService.instance;
   }
 
+  private static readonly VERIFIED_ARTISTS = new Set([
+    'anirudhravichander',
+    'anirudh',
+    'saiabhyankar',
+    'arrahman',
+    'harrisjayaraj',
+    'yuvanshankarraja',
+    'yuvan',
+    'sidsriram',
+    'santhoshnarayanan',
+    'gvprakashkumar',
+    'gvprakash',
+    'ilaiyaraaja',
+    'ilayaraja',
+    'dimman',
+    'hiphoptamizha',
+    'shankarmahadevan',
+    'kschithra',
+    'spbalasubrahmanyam',
+    'spb',
+    'shreyaghoshal',
+    'vijayantony',
+    'seanroldan',
+    'thamans',
+    'sthaman',
+    'ssthaman',
+    'thaman',
+    'devisriprasad',
+    'dsp',
+    'leonjames',
+    'vivekmervin',
+    'pradeepkumar',
+    'sushinshyam',
+    'deepakblue',
+    'jonitagandhi',
+    'badshah',
+    'arijitsingh',
+    'diljitdosanjh',
+    'nehakakkar',
+    'armaanmalik',
+    'vishalshekhar',
+    'pritam',
+    'sachinjigar',
+    'amittrivedi',
+    'atifaslam',
+    'darshanraval',
+    'kk',
+    'sonunigam',
+    'sunidhichauhan',
+    'shaan',
+    'uditnarayan',
+    'kumarsanu',
+    'alkayagnik',
+    'latamangeshkar',
+    'mohammedrafi',
+    'kishorekumar',
+    'ashabhosle',
+    'hariharan',
+    'unnimenon',
+    'sujatha',
+    'swarnalatha',
+    'chinmayi',
+    'shwetamohan',
+    'andreajeremiah',
+    'dhanush',
+    'silambarasantr',
+    'str',
+    'heshemabdulwahab',
+    'samcs',
+    'ghibran',
+    'dharankumar',
+    'theweeknd',
+    'taylorswift',
+    'billieeilish',
+    'edsheeran',
+    'drake',
+    'dualipa',
+    'brunomars',
+    'coldplay',
+    'imaginedragons',
+    'postmalone',
+    'arianagrande',
+    'justinbieber',
+    'kendricklamar',
+    'eminem',
+    'adele',
+  ]);
+
+  private static readonly IMPOSTER_KEYWORDS =
+    /\b(fan|fans|status|remix|remixes|club|dj|mashup|edit|slowed|reverb|cover|tribute|parody|lyrics|bgm|loop|leaks|unofficial|mix|beats|whatsapp|shorts|reels)\b/i;
+
+  private static readonly ARTIST_ALIASES: Record<string, string> = {
+    'ssthaman': 'Thaman S',
+    'sthaman': 'Thaman S',
+    'thamans': 'Thaman S',
+    'thaman': 'Thaman S',
+    'anirudh': 'Anirudh Ravichander',
+    'anirudhravichander': 'Anirudh Ravichander',
+    'arrahman': 'A.R. Rahman',
+    'rahman': 'A.R. Rahman',
+    'gvprakash': 'G.V. Prakash Kumar',
+    'gvprakashkumar': 'G.V. Prakash Kumar',
+    'dsp': 'Devi Sri Prasad',
+    'devisriprasad': 'Devi Sri Prasad',
+    'yuvan': 'Yuvan Shankar Raja',
+    'yuvanshankar': 'Yuvan Shankar Raja',
+    'yuvanshankarraja': 'Yuvan Shankar Raja',
+    'u1': 'Yuvan Shankar Raja',
+    'harris': 'Harris Jayaraj',
+    'harrisjayaraj': 'Harris Jayaraj',
+    'saiabhyankar': 'Sai Abhyankkar',
+    'saiabhyankkar': 'Sai Abhyankkar',
+    'santhoshnarayanan': 'Santhosh Narayanan',
+    'sana': 'Santhosh Narayanan',
+    'sidsriram': 'Sid Sriram',
+    'sushinshyam': 'Sushin Shyam',
+    'spb': 'S.P. Balasubrahmanyam',
+    'spbalasubrahmanyam': 'S.P. Balasubrahmanyam',
+    'dimman': 'D. Imman',
+    'hiphoptamizha': 'Hiphop Tamizha',
+    'ilaiyaraaja': 'Ilaiyaraaja',
+    'ilayaraja': 'Ilaiyaraaja',
+  };
+
+  public resolveArtistAlias(name?: string): string {
+    if (!name) return '';
+    const norm = this.normalizeString(name);
+    return TrackIntelligenceService.ARTIST_ALIASES[norm] || name.trim();
+  }
+
+  public isVerifiedArtist(artistName?: string): boolean {
+    if (!artistName || artistName.trim().length < 2) return false;
+    const clean = artistName.trim();
+    if (TrackIntelligenceService.IMPOSTER_KEYWORDS.test(clean)) return false;
+    const norm = this.normalizeString(clean);
+    if (!norm) return false;
+    if (TrackIntelligenceService.VERIFIED_ARTISTS.has(norm)) return true;
+    for (const v of TrackIntelligenceService.VERIFIED_ARTISTS) {
+      if (v.length >= 4 && (norm.startsWith(v) || v.startsWith(norm))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Cleans title string by stripping common noise patterns:
    * e.g. "(Official Video)", "[Lyrics]", "(From ...)", "- Remastered", etc.
