@@ -34,7 +34,7 @@
     "music-metadata": "^11.16.1",
     "ogg-opus-decoder": "^1.7.5",
     "resend": "^6.34.1",
-    "socket.io": "^4.8.1",
+    "socket.io": "^4.8.4",
     "zod": "^3.24.2"
   },
   "devDependencies": {
