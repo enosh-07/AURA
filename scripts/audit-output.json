@@ -1,0 +1,158 @@
+{
+  "structureComparison": {
+    "auraRootFiles": [
+      ".env.example",
+      ".git",
+      ".gitattributes",
+      ".github",
+      ".gitignore",
+      ".vscode",
+      "android",
+      "backend",
+      "desktop",
+      "dist",
+      "docs",
+      "LICENSE",
+      "node_modules",
+      "package.json",
+      "README.md",
+      "scripts",
+      "SECURITY.md"
+    ],
+    "mobileRootFiles": [
+      ".env",
+      ".env.example",
+      ".env.local",
+      ".git",
+      ".github",
+      ".gitignore",
+      ".vscode",
+      "android",
+      "API_CONTRACT.md",
+      "app",
+      "app-debug.apk",
+      "backend",
+      "capacitor.config.ts",
+      "claude.cmd",
+      "claude.ps1",
+      "dist",
+      "docs",
+      "index.html",
+      "ios",
+      "LAUNCH-AURA.bat",
+      "LAUNCH-AURA.ps1",
+      "next-env.d.ts",
+      "next.config.mjs",
+      "node_modules",
+      "package-lock.json",
+      "package.json",
+      "postcss.config.js",
+      "README.md",
+      "RUN-ON-PHONE.bat",
+      "RUN-ON-PHONE.ps1",
+      "scripts",
+      "src",
+      "supabase",
+      "tailwind.config.js",
+      "tsconfig.json",
+      "tsconfig.tsbuildinfo",
+      "vercel.json",
+      "verify_realtime_db_auth.ps1",
+      "vite.config.ts"
+    ],
+    "auraHasAndroidSubdir": true,
+    "auraHasDesktopSubdir": true,
+    "auraHasBackendSubdir": true
+  },
+  "packageAudit": {
+    "mobileDependenciesCount": 30,
+    "tauriInMobileDependencies": [
+      "@tauri-apps/api",
+      "@tauri-apps/plugin-deep-link",
+      "@tauri-apps/plugin-dialog",
+      "@tauri-apps/plugin-fs",
+      "@tauri-apps/plugin-global-shortcut",
+      "@tauri-apps/plugin-notification",
+      "@tauri-apps/plugin-shell",
+      "@tauri-apps/plugin-store"
+    ],
+    "capacitorDependencies": [
+      "@capacitor/android",
+      "@capacitor/app",
+      "@capacitor/core",
+      "@capacitor/filesystem",
+      "@capacitor/ios",
+      "@capacitor/local-notifications",
+      "@capacitor/preferences",
+      "@capacitor/push-notifications",
+      "@capacitor/share",
+      "@capawesome/capacitor-file-picker",
+      "@capgo/capacitor-media-session"
+    ],
+    "scripts": {
+      "mobile:dev": "vite",
+      "mobile:build": "tsc && vite build",
+      "mobile:sync": "npm run mobile:build && npx cap sync android",
+      "mobile:open": "npx cap open android",
+      "mobile:run": "npm run mobile:build && npx cap run android",
+      "mobile:apk:debug": "cd android && gradlew assembleDebug && cd ..",
+      "mobile:apk:release": "cd android && gradlew assembleRelease && cd ..",
+      "mobile:test": "tsc --noEmit",
+      "dev": "vite",
+      "build": "tsc && vite build",
+      "preview": "vite preview",
+      "cap:sync": "npm run mobile:sync",
+      "cap:android": "npx cap open android",
+      "cap:run:android": "npx cap run android"
+    }
+  },
+  "androidNativeAudit": {
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.READ_MEDIA_AUDIO",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WAKE_LOCK",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ],
+    "services": [
+      ".AuraPlaybackService"
+    ],
+    "hasForegroundServiceTypeMediaPlayback": true,
+    "hasReleaseSigning": true,
+    "serverExists": true,
+    "serviceExists": true,
+    "dbHelperExists": true,
+    "exoPluginExists": true,
+    "usesCleartextTraffic": true,
+    "hasNetworkSecurityConfig": true
+  },
+  "testingAudit": {
+    "testFilesFound": [
+      "backend\\test-email-resend.ts",
+      "backend\\test-lossless-acceptance.ts",
+      "backend\\test-lossless-intelligence.ts",
+      "backend\\test-multisource-engine.ts",
+      "backend\\test-production-upgrade.ts",
+      "backend\\test-storage-r2.ts",
+      "scripts\\inspect-album-song.cjs",
+      "scripts\\test-album-api.cjs",
+      "scripts\\test-resolver.cjs",
+      "scripts\\test-soundtracks.cjs"
+    ]
+  },
+  "secretAudit": {
+    "hasEnvExample": true,
+    "hasEnv": true,
+    "suspiciousHardcodedTokens": []
+  },
+  "audioEngineAudit": {
+    "hasNativeExoPlayerIntegration": true,
+    "hasAtmosCheck": true,
+    "hasSpatializer": true,
+    "hasPcmDecoder": true,
+    "hasAdaptiveStreaming": true
+  }
+}

@@ -1,0 +1,426 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --safe-area-top: env(safe-area-inset-top, 0px);
+    --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-area-left: env(safe-area-inset-left, 0px);
+    --safe-area-right: env(safe-area-inset-right, 0px);
+    --mobile-nav-height: 3.5rem;
+    --mini-player-height: 4rem;
+
+    /* AURA Live Theme Tokens — Reactive & Dynamic */
+    --aura-bg: #07070a;
+    --aura-surface: #0e0f15;
+    --aura-surface-elevated: #161722;
+    --aura-border: rgba(255, 255, 255, 0.07);
+    --aura-border-subtle: rgba(255, 255, 255, 0.04);
+    --aura-accent: #00e5ff;
+    --aura-accent-secondary: #0284c7;
+    --aura-accent-glow: radial-gradient(circle at 50% 30%, rgba(0, 229, 255, 0.18) 0%, rgba(7, 7, 10, 0.96) 75%);
+    --aura-accent-rgb: 0, 229, 255;
+    --aura-text: #f8fafc;
+    --aura-text-muted: #94a3b8;
+    --aura-text-dim: #64748b;
+  }
+
+  @media (max-width: 768px) {
+    :root {
+      --safe-area-top: max(env(safe-area-inset-top, 0px), var(--android-status-bar, 36px));
+      --safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-nav-bar, 20px));
+    }
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100vw;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
+    overflow-x: hidden !important;
+    overscroll-behavior: none;
+    overscroll-behavior-x: none;
+    background-color: var(--aura-bg, #07070a);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    color: #f8fafc;
+    font-family: 'Outfit', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    overflow: hidden;
+    touch-action: pan-y;
+    transition: background-color 700ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Universal Native Mobile Hardening */
+  *, *::before, *::after {
+    -webkit-tap-highlight-color: transparent !important;
+    -webkit-touch-callout: none;
+  }
+
+  /* Only permit text selection inside actual inputs & editable fields */
+  input, textarea, [contenteditable="true"] {
+    -webkit-user-select: text !important;
+    user-select: text !important;
+    -webkit-touch-callout: default !important;
+  }
+
+  /* Prevent browser-like dragging of images and links */
+  img, svg, a {
+    -webkit-user-drag: none !important;
+    user-drag: none !important;
+  }
+
+  /* Eliminate web browser outline rings on touch interactions */
+  :focus:not(:focus-visible) {
+    outline: none !important;
+  }
+  button:focus {
+    outline: none !important;
+  }
+
+  /* Fast responsive tapping with manipulation (no 300ms double-tap delay) */
+  button, a, [role="button"], input[type="button"], input[type="submit"] {
+    touch-action: manipulation;
+  }
+}
+
+/* Custom Sleek Scrollbars (Desktop only) */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+  backdrop-filter: blur(8px);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--aura-accent, #00e5ff);
+}
+
+/* Native App Feel: Hide scrollbars completely on touch & mobile screens */
+@media (hover: none) and (pointer: coarse), (max-width: 768px) {
+  ::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+  * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none !important;
+}
+.scrollbar-none {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
+/* Responsive horizontal scroll carousels that bleed to viewport edge safely */
+.aura-horizontal-carousel {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pan-x;
+  overscroll-behavior-x: contain;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* Vertical EQ Sliders */
+input[type="range"].slider-vertical {
+  -webkit-appearance: slider-vertical;
+  writing-mode: bt-lr;
+  appearance: slider-vertical;
+}
+
+/* Modern AURA Glassmorphism & Tonal Layering */
+.aura-surface {
+  background: var(--aura-surface, #0e0f15);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--aura-border, rgba(255, 255, 255, 0.07));
+  transition: background-color 600ms ease, border-color 500ms ease;
+}
+
+.aura-surface-elevated {
+  background: var(--aura-surface-elevated, #161722);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  border: 1px solid var(--aura-border, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7), 0 0 25px -5px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.08);
+  transition: background-color 600ms ease, border-color 500ms ease, box-shadow 600ms ease;
+}
+
+.aura-card-interactive {
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.aura-card-interactive:active {
+  transform: scale(0.97);
+}
+
+/* Dynamic Accent Glow Utilities */
+.text-glow-accent {
+  text-shadow: 0 0 16px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.6);
+}
+
+.shadow-glow-accent {
+  box-shadow: 0 0 20px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.25);
+}
+
+.shadow-glow-accent-lg {
+  box-shadow: 0 0 35px -5px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.4);
+}
+
+/* Backward-compatible alias */
+.text-glow-cyan {
+  text-shadow: 0 0 16px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.6);
+}
+.shadow-glow-cyan {
+  box-shadow: 0 0 20px rgba(var(--aura-accent-rgb, 0, 229, 255), 0.2);
+}
+
+/* Equalizer Bars Animation */
+@keyframes eqBarPulse {
+  0%, 100% {
+    height: 4px;
+  }
+  50% {
+    height: 18px;
+  }
+}
+
+.eq-bar-1 { animation: eqBarPulse 0.8s ease-in-out infinite; }
+.eq-bar-2 { animation: eqBarPulse 0.6s ease-in-out infinite 0.2s; }
+.eq-bar-3 { animation: eqBarPulse 0.9s ease-in-out infinite 0.4s; }
+.eq-bar-4 { animation: eqBarPulse 0.7s ease-in-out infinite 0.1s; }
+
+/* Dynamic Ambient Mesh Background */
+.bg-aura-mesh {
+  background-image: 
+    radial-gradient(at 10% 20%, rgba(var(--aura-accent-rgb, 0, 229, 255), 0.04) 0px, transparent 50%),
+    radial-gradient(at 90% 10%, rgba(var(--aura-accent-rgb, 0, 229, 255), 0.03) 0px, transparent 50%),
+    radial-gradient(at 50% 80%, rgba(var(--aura-accent-rgb, 0, 229, 255), 0.03) 0px, transparent 60%);
+  transition: background-image 700ms ease;
+}
+
+/* Live Animated Ambient Gradient */
+@keyframes auraAmbientGlowDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.30;
+  }
+  50% {
+    transform: translate3d(-3%, 4%, 0) scale(1.10);
+    opacity: 0.48;
+  }
+}
+
+.aura-live-gradient {
+  animation: auraAmbientGlowDrift 14s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-live-gradient {
+    animation: none !important;
+  }
+}
+
+/* Safe Area Insets for Mobile */
+.pt-safe {
+  padding-top: var(--safe-area-top, 0px);
+}
+.pb-safe {
+  padding-bottom: var(--safe-area-bottom, 0px);
+}
+.pl-safe {
+  padding-left: var(--safe-area-left, 0px);
+}
+.pr-safe {
+  padding-right: var(--safe-area-right, 0px);
+}
+.bottom-safe {
+  bottom: var(--safe-area-bottom, 0px);
+}
+.top-safe {
+  top: var(--safe-area-top, 0px);
+}
+
+/* ==============================================================================
+ * AURA MASTER PREMIUM DESIGN SYSTEM TOKENS & UTILITIES
+ * ============================================================================== */
+:root {
+  /* Core Deep Graphite Palette */
+  --aura-graphite-950: #07080a;
+  --aura-graphite-900: #0c0d12;
+  --aura-graphite-850: #121319;
+  --aura-graphite-800: #181a22;
+  --aura-graphite-750: #1e202b;
+  --aura-graphite-700: #252836;
+
+  /* Electric Violet Accent & Glow */
+  --aura-violet-500: #8b5cf6;
+  --aura-violet-600: #7c3aed;
+  --aura-violet-glow: rgba(139, 92, 246, 0.25);
+  --aura-violet-glow-subtle: rgba(139, 92, 246, 0.12);
+
+  /* Subtle Aqua / Cyan Highlights */
+  --aura-cyan-400: #22d3ee;
+  --aura-cyan-500: #06b6d4;
+  --aura-cyan-glow: rgba(6, 182, 212, 0.25);
+
+  /* Premium Gradients */
+  --aura-grad-editorial: linear-gradient(180deg, rgba(139, 92, 246, 0.14) 0%, rgba(12, 13, 18, 0.98) 100%);
+  --aura-grad-card: linear-gradient(145deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.015) 100%);
+  --aura-grad-violet-cyan: linear-gradient(135deg, #8b5cf6 0%, #06b6d4 100%);
+  --aura-grad-ambient-radial: radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 70%);
+
+  /* Borders & Separation */
+  --aura-border-glass: rgba(255, 255, 255, 0.07);
+  --aura-border-glass-hover: rgba(255, 255, 255, 0.14);
+  --aura-border-accent: rgba(139, 92, 246, 0.40);
+
+  /* Shadows */
+  --aura-shadow-card: 0 12px 30px -10px rgba(0, 0, 0, 0.65);
+  --aura-shadow-elevated: 0 20px 45px -12px rgba(0, 0, 0, 0.85);
+  --aura-shadow-glow: 0 0 25px -4px rgba(139, 92, 246, 0.35);
+}
+
+/* Premium Card Styles */
+.aura-premium-card {
+  background: var(--aura-grad-card);
+  background-color: var(--aura-graphite-850);
+  border: 1px solid var(--aura-border-glass);
+  box-shadow: var(--aura-shadow-card);
+  border-radius: 1.25rem;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.22s ease,
+              box-shadow 0.22s ease;
+  will-change: transform;
+}
+
+.aura-premium-card:active {
+  transform: scale(0.975);
+}
+
+.aura-premium-card:hover {
+  border-color: var(--aura-border-glass-hover);
+}
+
+/* Glassmorphism Surface */
+.aura-glass-surface {
+  background: rgba(18, 19, 25, 0.78);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--aura-border-glass);
+}
+
+/* High-Contrast Shimmer Animation for Skeletons */
+@keyframes auraShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.aura-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  background-size: 200% 100%;
+  animation: auraShimmer 1.8s ease-in-out infinite;
+  border-radius: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-skeleton {
+    animation: none;
+    background: rgba(255, 255, 255, 0.05);
+  }
+}
+
+/* Playing Animation Indicator */
+@keyframes eqBarPulse {
+  0% { height: 3px; opacity: 0.6; }
+  100% { height: 14px; opacity: 1; }
+}
+
+.aura-playing-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+.aura-playing-bar {
+  width: 2.5px;
+  height: 3px;
+  background-color: var(--aura-accent, #00e5ff);
+  border-radius: 9999px;
+  animation: eqBarPulse 0.8s ease-in-out infinite alternate;
+}
+.aura-playing-bar:nth-child(2) { animation-duration: 0.6s; animation-delay: 0.2s; }
+.aura-playing-bar:nth-child(3) { animation-duration: 0.9s; animation-delay: 0.4s; }
+.aura-playing-bar:nth-child(4) { animation-duration: 0.7s; animation-delay: 0.1s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-playing-bar {
+    animation: none;
+    height: 8px;
+    opacity: 0.75;
+  }
+}
+
+/* Live Gradient Glow Animation for artwork / ambient effects */
+@keyframes auraLiveGradient {
+  0%, 100% { opacity: 0.3; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.05); }
+}
+.aura-live-gradient {
+  animation: auraLiveGradient 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-playing-bar {
+    animation: none !important;
+    height: 8px !important;
+    opacity: 0.75 !important;
+  }
+  .aura-live-gradient {
+    animation: none !important;
+    opacity: 0.35 !important;
+    transform: none !important;
+  }
+  .aura-shimmer {
+    animation: none !important;
+  }
+}
+

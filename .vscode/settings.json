@@ -5,6 +5,9 @@
     "**/.metadata/**",
     "**/archetype-resources/**",
     "**/META-INF/maven/**",
+    "android",
+    "android/**",
+    "**/android",
     "**/android/**"
   ],
   "java.import.gradle.enabled": false,
@@ -13,5 +16,6 @@
   "java.project.importOnFirstTimeStartup": "disabled",
   "java.configuration.updateBuildConfiguration": "disabled",
   "gradle.nestedProjects": false,
-  "gradle.autoDetect": "off"
+  "gradle.autoDetect": "off",
+  "java.errors.incompleteClasspath.severity": "ignore"
 }

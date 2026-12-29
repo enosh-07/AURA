@@ -1,0 +1,252 @@
+{
+  "platform": {
+    "files": [
+      "auth.ts",
+      "backButtonHandler.ts",
+      "backgroundPlayback.ts",
+      "deepLinks.ts",
+      "downloads.ts",
+      "filesystem.ts",
+      "index.ts",
+      "mediaControls.ts",
+      "nativeAudioInterruption.ts",
+      "nativeBackend.ts",
+      "nativeExoPlayer.ts",
+      "notifications.ts",
+      "platform.ts",
+      "share.ts",
+      "storage.ts"
+    ],
+    "tauriImports": [
+      {
+        "file": "auth.ts",
+        "matches": [
+          "@tauri-apps/plugin-shell",
+          "@tauri-apps/api"
+        ]
+      },
+      {
+        "file": "deepLinks.ts",
+        "matches": [
+          "@tauri-apps/api",
+          "@tauri-apps/api"
+        ]
+      },
+      {
+        "file": "downloads.ts",
+        "matches": [
+          "@tauri-apps/api",
+          "@tauri-apps/api"
+        ]
+      },
+      {
+        "file": "filesystem.ts",
+        "matches": [
+          "@tauri-apps/plugin-dialog",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/plugin-dialog",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-fs",
+          "@tauri-apps/api",
+          "@tauri-apps/api",
+          "@tauri-apps/plugin-shell"
+        ]
+      },
+      {
+        "file": "mediaControls.ts",
+        "matches": [
+          "@tauri-apps/api",
+          "@tauri-apps/api"
+        ]
+      },
+      {
+        "file": "notifications.ts",
+        "matches": [
+          "@tauri-apps/plugin-notification"
+        ]
+      },
+      {
+        "file": "storage.ts",
+        "matches": [
+          "@tauri-apps/plugin-store"
+        ]
+      }
+    ],
+    "capImports": [
+      {
+        "file": "backButtonHandler.ts",
+        "matches": [
+          "@capacitor/app"
+        ]
+      },
+      {
+        "file": "backgroundPlayback.ts",
+        "matches": [
+          "@capgo/capacitor-media-session",
+          "@capgo/capacitor-media-session",
+          "@capgo/capacitor-media-session",
+          "@capgo/capacitor-media-session",
+          "@capgo/capacitor-media-session",
+          "@capacitor/app"
+        ]
+      },
+      {
+        "file": "deepLinks.ts",
+        "matches": [
+          "@capacitor/app"
+        ]
+      },
+      {
+        "file": "filesystem.ts",
+        "matches": [
+          "@capacitor/filesystem",
+          "@capawesome/capacitor-file-picker",
+          "@capacitor/filesystem",
+          "@capacitor/filesystem",
+          "@capacitor/filesystem",
+          "@capacitor/filesystem"
+        ]
+      },
+      {
+        "file": "mediaControls.ts",
+        "matches": [
+          "@capgo/capacitor-media-session",
+          "@capgo/capacitor-media-session"
+        ]
+      },
+      {
+        "file": "nativeBackend.ts",
+        "matches": [
+          "@capacitor/core"
+        ]
+      },
+      {
+        "file": "nativeExoPlayer.ts",
+        "matches": [
+          "@capacitor/core"
+        ]
+      },
+      {
+        "file": "notifications.ts",
+        "matches": [
+          "@capacitor/local-notifications",
+          "@capacitor/local-notifications",
+          "@capacitor/local-notifications"
+        ]
+      },
+      {
+        "file": "share.ts",
+        "matches": [
+          "@capacitor/share"
+        ]
+      },
+      {
+        "file": "storage.ts",
+        "matches": [
+          "@capacitor/preferences"
+        ]
+      }
+    ]
+  },
+  "streamResolver": {
+    "engineSaavnHandling": true,
+    "engineItunesHandling": false,
+    "engineFlacHandling": true,
+    "serverRoutes": [
+      "/api/v1/health",
+      "/api/v1/tracks",
+      "/api/v1/tracks/online/trending",
+      "/api/v1/tracks/online/search",
+      "/api/v1/tracks/search/all",
+      "/api/v1/tracks/me/likes",
+      "/api/v1/tracks/me/liked-songs",
+      "/api/v1/tracks/me/history",
+      "/api/v1/albums",
+      "/api/v1/artists",
+      "/api/v1/recommendations",
+      "/api/v1/search",
+      "/api/v1/playlists",
+      "/api/v1/settings/eq-presets",
+      "/api/v1/devices",
+      "/api/v1/devices/register",
+      "/api/v1/devices/state",
+      "/api/v1/auth/login",
+      "/api/v1/auth/google"
+    ],
+    "serverPrefixRoutes": [
+      "/api/v1/tracks/online/",
+      "/api/v1/tracks/online/artist/",
+      "/api/v1/tracks/online/album/",
+      "/api/v1/tracks/",
+      "/api/v1/albums/",
+      "/api/v1/artists/",
+      "/api/v1/recommendations/similar/",
+      "/api/v1/playlists/",
+      "/api/v1/settings/eq-presets/"
+    ]
+  },
+  "media3": {
+    "hasWakeLock": true,
+    "hasAudioAttributes": true,
+    "hasBecomingNoisy": true,
+    "loadControlDurations": "setBufferDurationsMs(\n                        15000, // min buffer ms\n                        60000, // max buffer ms\n                        1500,  // buffer for playback ms\n                        3000   // buffer for playback after rebuffer ms\n                )",
+    "pluginMethods": [
+      "isAvailable",
+      "load",
+      "play",
+      "pause",
+      "seekTo",
+      "setVolume",
+      "setPlaybackSpeed",
+      "getPlaybackStatus",
+      "release",
+      "getAudioTrackAndDeviceFormat"
+    ],
+    "hasSpatializer": true,
+    "hasAudioFormatNotification": true
+  },
+  "sqlite": {
+    "databaseVersion": "3",
+    "tables": [
+      "User",
+      "Track",
+      "Playlist",
+      "PlaylistTrack",
+      "UserLikedTrack",
+      "ListeningHistory",
+      "EQPreset"
+    ],
+    "hasOnUpgrade": true,
+    "upgradeLogic": "if (oldVersion < 2) {\n            db.execSQL(\"CREATE TABLE IF NOT EXISTS ListeningHistory (\" +\n                    \"id TEXT PRIMARY KEY, \" +\n                    \"userId TEXT NOT NULL, \" +\n                    \"trackId TEXT NOT NULL, \" +\n                    \"listenedAt TEXT NOT NULL\" +\n                    \");\");"
+  },
+  "downloads": {
+    "storageDirectory": null,
+    "hasLocalPlaybackUrl": true,
+    "hasBatchDownload": true,
+    "hasStorageQuotaTracking": true
+  },
+  "buildConfig": {
+    "minSdkVersion": "24",
+    "targetSdkVersion": "36",
+    "compileSdkVersion": "36",
+    "hasReleaseSigningConfig": true,
+    "isMinifyEnabled": false,
+    "isShrinkResourcesEnabled": false
+  }
+}

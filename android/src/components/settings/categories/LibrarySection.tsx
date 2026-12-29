@@ -1,0 +1,245 @@
+import React, { useState, useRef } from 'react';
+import { useSettingsStore } from '../../../stores/useSettingsStore';
+import { useLibraryStore } from '../../../stores/useLibraryStore';
+import {
+  FolderOpen,
+  RotateCw,
+  HardDrive,
+  FileAudio,
+  CheckCircle2,
+  ShieldCheck,
+  Check,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import { useRecommendationStore } from '../../../stores/useRecommendationStore';
+
+export const LibrarySection: React.FC = () => {
+  const library = useSettingsStore((state) => state.library);
+  const updateLibrary = useSettingsStore((state) => state.updateLibrary);
+
+  const resetPersonalization = useRecommendationStore((state) => state.resetPersonalization);
+  const hasHistory = useRecommendationStore((state) => state.hasHistory);
+  const totalListens = useRecommendationStore((state) => state.totalListens);
+  const totalMinutes = useRecommendationStore((state) => state.totalMinutes);
+  const [resetConfirm, setResetConfirm] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  const localTracks = useLibraryStore((state) => state.localTracks);
+  const allTracks = useLibraryStore((state) => state.allTracks);
+  const likedSongIds = useLibraryStore((state) => state.likedSongIds);
+  const playlists = useLibraryStore((state) => state.playlists);
+  const importLocalFiles = useLibraryStore((state) => state.importLocalFiles);
+  const loadInitialData = useLibraryStore((state) => state.loadInitialData);
+
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanMessage, setScanMessage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleRescan = async () => {
+    setIsScanning(true);
+    try {
+      await loadInitialData();
+      setScanMessage(`Library updated: ${localTracks.length} local files synchronized`);
+      setTimeout(() => setScanMessage(null), 3500);
+    } catch {
+      setScanMessage('Library scan complete');
+      setTimeout(() => setScanMessage(null), 2500);
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleFolderSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      await importLocalFiles(e.target.files);
+      const firstFile = e.target.files[0];
+      const folder = (firstFile as any).webkitRelativePath?.split('/')[0] || 'Local Music Folder';
+      updateLibrary({ localFolderPath: folder });
+      setScanMessage(`Imported ${e.target.files.length} audio tracks`);
+      setTimeout(() => setScanMessage(null), 3500);
+    }
+  };
+
+  const formats = [
+    { ext: '.FLAC', desc: 'Free Lossless Audio Codec (16 & 24-bit studio masters)' },
+    { ext: '.OPUS', desc: 'Interactive Opus (48 kHz high-fidelity broadcast)' },
+    { ext: '.MP3', desc: 'MPEG Layer-3 Audio (up to 320 kbps CBR/VBR)' },
+    { ext: '.AAC / .M4A', desc: 'Advanced Audio Coding (ALAC & AAC containers)' },
+    { ext: '.WAV', desc: 'Uncompressed Linear PCM (RIFF format)' },
+    { ext: '.OGG', desc: 'Ogg Vorbis container streams' },
+  ];
+
+  return (
+    <div className="flex flex-col gap-8 max-w-4xl">
+      {/* Category Header */}
+      <div className="flex flex-col gap-1 pb-2 border-b border-white/5">
+        <h3 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
+          Library & Local Storage
+        </h3>
+        <p className="text-xs text-zinc-400">
+          Manage local audio indexing, storage metrics, and supported lossless formats
+        </p>
+      </div>
+
+      {scanMessage && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono flex items-center gap-2 animate-in fade-in">
+          <Check className="w-4 h-4" />
+          <span>{scanMessage}</span>
+        </div>
+      )}
+
+      {/* Group 1: Storage Metrics Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="p-4 bg-[#121318]/90 border border-white/5 rounded-3xl flex flex-col gap-1 shadow-lg backdrop-blur-md">
+          <span className="text-[10px] font-mono text-zinc-500 uppercase">Local Tracks</span>
+          <span className="text-2xl font-bold text-white font-mono">{localTracks.length}</span>
+          <span className="text-[11px] text-aura-cyan">FLAC / Opus / MP3</span>
+        </div>
+        <div className="p-4 bg-[#121318]/90 border border-white/5 rounded-3xl flex flex-col gap-1 shadow-lg backdrop-blur-md">
+          <span className="text-[10px] font-mono text-zinc-500 uppercase">Total Catalog</span>
+          <span className="text-2xl font-bold text-white font-mono">{allTracks.length}</span>
+          <span className="text-[11px] text-zinc-400">Tracks indexed</span>
+        </div>
+        <div className="p-4 bg-[#121318]/90 border border-white/5 rounded-3xl flex flex-col gap-1 shadow-lg backdrop-blur-md">
+          <span className="text-[10px] font-mono text-zinc-500 uppercase">Liked Songs</span>
+          <span className="text-2xl font-bold text-white font-mono">{likedSongIds.length}</span>
+          <span className="text-[11px] text-aura-violet">Saved favorites</span>
+        </div>
+        <div className="p-4 bg-[#121318]/90 border border-white/5 rounded-3xl flex flex-col gap-1 shadow-lg backdrop-blur-md">
+          <span className="text-[10px] font-mono text-zinc-500 uppercase">Playlists</span>
+          <span className="text-2xl font-bold text-white font-mono">{playlists.length}</span>
+          <span className="text-[11px] text-emerald-400">Collections</span>
+        </div>
+      </div>
+
+      {/* Group 2: Local Music Folder Configuration */}
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+            <FolderOpen className="w-4 h-4 text-aura-cyan" />
+            <span>Local Music Directory</span>
+          </div>
+          <span className="text-[10px] font-mono text-zinc-500">INDEXING ONLY</span>
+        </div>
+        <p className="text-xs text-zinc-400">
+          Specify local folders containing high-fidelity FLAC, Opus, or MP3 files to sync into your library.
+        </p>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFolderSelect}
+            // @ts-ignore
+            webkitdirectory="true"
+            directory="true"
+            multiple
+            className="hidden"
+          />
+
+          <div className="flex-1 px-4 py-3 rounded-2xl bg-zinc-900 border border-white/10 text-xs font-mono text-zinc-300 truncate">
+            {library.localFolderPath || 'No directory selected'}
+          </div>
+
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="px-5 py-3 rounded-2xl bg-aura-cyan text-black font-bold text-xs font-mono hover:bg-cyan-300 transition-colors shrink-0 flex items-center justify-center gap-2 shadow-glow-cyan/10"
+          >
+            <FolderOpen className="w-4 h-4" />
+            <span>Choose Directory</span>
+          </button>
+
+          <button
+            onClick={handleRescan}
+            disabled={isScanning}
+            className="px-5 py-3 rounded-2xl bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 text-xs font-mono font-medium transition-colors shrink-0 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <RotateCw className={`w-4 h-4 text-aura-cyan ${isScanning ? 'animate-spin' : ''}`} />
+            <span>{isScanning ? 'Scanning...' : 'Rescan'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Group 3: Supported Formats */}
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
+        <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+          <FileAudio className="w-4 h-4 text-emerald-400" />
+          <span>Supported Codecs & Containers</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          {formats.map((fmt) => (
+            <div
+              key={fmt.ext}
+              className="p-3.5 bg-zinc-900/60 rounded-2xl border border-white/5 flex items-start gap-3"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div>
+                <span className="text-xs font-bold text-white font-mono">{fmt.ext}</span>
+                <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">{fmt.desc}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Group 4: Taste Personalization & Privacy Controls */}
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            <span>Recommendation History & Privacy</span>
+          </div>
+          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono ${hasHistory ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-zinc-800 text-zinc-400'}`}>
+            {hasHistory ? `${totalListens} plays recorded` : 'Clean history'}
+          </span>
+        </div>
+
+        <p className="text-xs text-zinc-400 leading-relaxed">
+          Your taste profile is computed strictly on-device to power Daily Mixes and smart continuation. Resetting clears local session logs.
+        </p>
+
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2 border-t border-white/5">
+          <div className="text-xs font-mono text-zinc-400">
+            Total immersion time: <span className="text-white font-bold">{totalMinutes} minutes</span>
+          </div>
+
+          {resetConfirm ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-red-300 font-mono">Confirm clear?</span>
+              <button
+                onClick={async () => {
+                  setResetting(true);
+                  await resetPersonalization();
+                  setResetting(false);
+                  setResetConfirm(false);
+                  setScanMessage('Listening history and taste profile reset to clean slate');
+                  setTimeout(() => setScanMessage(null), 3500);
+                }}
+                disabled={resetting}
+                className="px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-mono font-bold transition-all disabled:opacity-50"
+              >
+                {resetting ? 'Clearing...' : 'Yes, Delete'}
+              </button>
+              <button
+                onClick={() => setResetConfirm(false)}
+                className="px-4 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-mono transition-all"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setResetConfirm(true)}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/10 hover:border-red-500/40 text-xs font-mono text-zinc-300 hover:text-red-400 transition-all"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Taste Profile</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
