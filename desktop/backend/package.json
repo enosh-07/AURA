@@ -33,7 +33,7 @@
     "multer": "^2.4.0",
     "music-metadata": "^11.16.1",
     "ogg-opus-decoder": "^1.7.5",
-    "resend": "^6.34.1",
+    "resend": "^6.51.2",
     "socket.io": "^4.8.1",
     "zod": "^3.24.2"
   },
