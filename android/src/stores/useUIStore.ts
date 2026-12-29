@@ -42,7 +42,6 @@ interface UIStoreState {
   isQueueDrawerOpen: boolean;
   isQualityPanelOpen: boolean;
   isRewindOpen: boolean;
-  isAmbientModeOpen: boolean;
   isCreditsModalOpen: boolean;
   creditsTrack: Track | null;
 
@@ -77,7 +76,6 @@ interface UIStoreState {
   setQueueDrawerOpen: (open: boolean) => void;
   setQualityPanelOpen: (open: boolean) => void;
   setRewindOpen: (open: boolean) => void;
-  setAmbientModeOpen: (open: boolean) => void;
   openCreditsModal: (track?: Track) => void;
   closeCreditsModal: () => void;
   setVisualizerMode: (mode: VisualizerMode) => void;
@@ -112,7 +110,6 @@ export const useUIStore = create<UIStoreState>((set) => ({
   isQueueDrawerOpen: false,
   isQualityPanelOpen: false,
   isRewindOpen: false,
-  isAmbientModeOpen: false,
   isCreditsModalOpen: false,
   creditsTrack: null,
 
@@ -233,7 +230,6 @@ export const useUIStore = create<UIStoreState>((set) => ({
   setQueueDrawerOpen: (isQueueDrawerOpen) => set({ isQueueDrawerOpen }),
   setQualityPanelOpen: (isQualityPanelOpen) => set({ isQualityPanelOpen }),
   setRewindOpen: (isRewindOpen: boolean) => set({ isRewindOpen }),
-  setAmbientModeOpen: (isAmbientModeOpen: boolean) => set({ isAmbientModeOpen }),
   openCreditsModal: (track?: Track) => set({ isCreditsModalOpen: true, creditsTrack: track || null }),
   closeCreditsModal: () => set({ isCreditsModalOpen: false, creditsTrack: null }),
 

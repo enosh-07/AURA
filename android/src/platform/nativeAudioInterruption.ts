@@ -9,10 +9,10 @@
 import { isAndroid } from './platform';
 import { NativeBackend } from './nativeBackend';
 import { useAudioStore } from '../stores/useAudioStore';
+import { audioEngine } from '../audio/AudioEngine';
 
 let isInitialized = false;
 let pausedByAudioFocus = false;
-let previousVolume = 1.0;
 
 export function registerNativeAudioInterruptionListeners(): void {
   if (!isAndroid || isInitialized || typeof window === 'undefined') return;
@@ -23,7 +23,6 @@ export function registerNativeAudioInterruptionListeners(): void {
   // 1. Listen for Android Audio Focus changes (Calls, Alarms, Turn-by-Turn GPS)
   plugin.addListener('audioFocusChange', (data: { state: string; shouldPause?: boolean; shouldDuck?: boolean; shouldResume?: boolean }) => {
     const audioStore = useAudioStore.getState();
-    const isPlaying = audioStore.isPlaying;
 
     if (data.shouldPause) {
       if (audioStore.isPlaying) {
@@ -33,20 +32,18 @@ export function registerNativeAudioInterruptionListeners(): void {
       }
     } else if (data.shouldDuck) {
       if (audioStore.isPlaying) {
-        previousVolume = audioStore.volume;
-        audioStore.setVolume(Math.max(0.15, previousVolume * 0.3));
-        console.info('[NativeAudio] Ducked audio volume for system notification');
+        // Use transient duck scale so SQLite/store user volume is never overwritten at 0.3
+        audioEngine.setTransientDuckScale(0.35);
+        console.info('[NativeAudio] Transiently ducked audio for system notification');
       }
     } else if (data.shouldResume) {
+      audioEngine.setTransientDuckScale(1.0);
       if (pausedByAudioFocus) {
         pausedByAudioFocus = false;
-        audioStore.setVolume(previousVolume);
         if (!audioStore.isPlaying) {
           audioStore.togglePlay(); // Idempotent Resume
         }
         console.info('[NativeAudio] Resumed playback after audio focus regained');
-      } else {
-        audioStore.setVolume(previousVolume);
       }
     }
   });

@@ -1,20 +1,27 @@
 package com.aura.app;
 
+import android.Manifest;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaScannerConnection;
 import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.net.Uri;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Log;
+import androidx.activity.result.ActivityResult;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -22,10 +29,14 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 /**
  * AURA Native Android Backend & System Audio Plugin
@@ -34,12 +45,22 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * 1. Embedded backend status and loopback database info to React
  * 2. Android AudioManager audio focus listener (incoming calls, GPS, voice assistants)
  * 3. Headset & Bluetooth disconnect protection (ACTION_AUDIO_BECOMING_NOISY)
+ * 4. Runtime device permission checks & requests (Storage, Notifications, Battery, Bluetooth)
  */
-@CapacitorPlugin(name = "AuraBackend")
+@CapacitorPlugin(
+    name = "AuraBackend",
+    permissions = {
+        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
+        @Permission(alias = "mediaAudio", strings = { Manifest.permission.READ_MEDIA_AUDIO }),
+        @Permission(alias = "legacyStorage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE }),
+        @Permission(alias = "bluetooth", strings = { Manifest.permission.BLUETOOTH_CONNECT })
+    }
+)
 public class AuraBackendPlugin extends Plugin {
 
     private static final String TAG = "AuraBackendPlugin";
-    private static AuraEmbeddedServer server;
+    private static volatile AuraEmbeddedServer server;
+    private static final java.lang.Object SERVER_LOCK = new java.lang.Object();
 
     private AudioManager audioManager;
     private AudioManager.OnAudioFocusChangeListener focusChangeListener;
@@ -48,11 +69,31 @@ public class AuraBackendPlugin extends Plugin {
     private boolean hasRegisteredNoisyReceiver = false;
 
     public static void setServer(AuraEmbeddedServer embeddedServer) {
-        server = embeddedServer;
+        synchronized (SERVER_LOCK) {
+            server = embeddedServer;
+            SERVER_LOCK.notifyAll();
+        }
     }
 
     public static AuraEmbeddedServer getServer() {
         return server;
+    }
+
+    public static AuraEmbeddedServer awaitServer(long timeoutMs) {
+        if (server != null && server.isRunning()) return server;
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        synchronized (SERVER_LOCK) {
+            while ((server == null || !server.isRunning()) && System.currentTimeMillis() < deadline) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) break;
+                try {
+                    SERVER_LOCK.wait(remaining);
+                } catch (InterruptedException ignored) {
+                    break;
+                }
+            }
+            return server;
+        }
     }
 
     @Override
@@ -124,6 +165,16 @@ public class AuraBackendPlugin extends Plugin {
     public void requestAudioFocus(PluginCall call) {
         if (audioManager == null) {
             call.reject("AudioManager not available");
+            return;
+        }
+
+        // Media3 ExoPlayer in AuraPlaybackService already owns system AudioFocus cleanly;
+        // requesting a second competing AudioFocusRequest here triggers AUDIOFOCUS_LOSS (-1) in ExoPlayer.
+        AuraPlaybackService svc = AuraPlaybackService.getInstance();
+        if (svc != null && svc.getPlayer() != null) {
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            call.resolve(res);
             return;
         }
 
@@ -199,6 +250,7 @@ public class AuraBackendPlugin extends Plugin {
 
     @PluginMethod
     public void getBackendInfo(PluginCall call) {
+        AuraEmbeddedServer server = awaitServer(800);
         JSObject ret = new JSObject();
         if (server != null && server.isRunning()) {
             ret.put("status", "ready");
@@ -341,6 +393,198 @@ public class AuraBackendPlugin extends Plugin {
                 call.reject("Failed to save to phone downloads: " + e.getMessage());
             }
         }).start();
+    }
+
+    private boolean isNotificationsGranted(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+        return NotificationManagerCompat.from(ctx).areNotificationsEnabled();
+    }
+
+    private boolean isAudioStorageGranted(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean isBluetoothGranted(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private boolean isBatteryUnrestricted(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+        }
+        return true;
+    }
+
+    private JSObject buildPermissionsStatus(Context ctx) {
+        JSObject status = new JSObject();
+        status.put("notifications", isNotificationsGranted(ctx));
+        status.put("storage", isAudioStorageGranted(ctx));
+        status.put("bluetooth", isBluetoothGranted(ctx));
+        status.put("batteryUnrestricted", isBatteryUnrestricted(ctx));
+        status.put("apiLevel", Build.VERSION.SDK_INT);
+        return status;
+    }
+
+    @PluginMethod
+    public void getAppPermissionsStatus(PluginCall call) {
+        Context ctx = getContext();
+        call.resolve(buildPermissionsStatus(ctx));
+    }
+
+    @PluginMethod
+    public void requestAppPermission(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+        String type = call.getString("type", "");
+        if ("notifications".equals(type)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isNotificationsGranted(ctx)) {
+                requestPermissionForAlias("notifications", call, "permissionResultCallback");
+                return;
+            }
+            if (!isNotificationsGranted(ctx)) {
+                openNotificationSettingsInternal(ctx);
+            }
+            JSObject res = new JSObject();
+            res.put("granted", isNotificationsGranted(ctx));
+            res.put("status", buildPermissionsStatus(ctx));
+            call.resolve(res);
+            return;
+        }
+
+        if ("storage".equals(type)) {
+            if (!isAudioStorageGranted(ctx)) {
+                String alias = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "mediaAudio" : "legacyStorage";
+                requestPermissionForAlias(alias, call, "permissionResultCallback");
+                return;
+            }
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            res.put("status", buildPermissionsStatus(ctx));
+            call.resolve(res);
+            return;
+        }
+
+        if ("bluetooth".equals(type)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isBluetoothGranted(ctx)) {
+                requestPermissionForAlias("bluetooth", call, "permissionResultCallback");
+                return;
+            }
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            res.put("status", buildPermissionsStatus(ctx));
+            call.resolve(res);
+            return;
+        }
+
+        if ("battery".equals(type)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isBatteryUnrestricted(ctx)) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+                    startActivityForResult(call, intent, "batteryActivityResultCallback");
+                    return;
+                } catch (Exception e) {
+                    try {
+                        Intent fallbackIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                        startActivityForResult(call, fallbackIntent, "batteryActivityResultCallback");
+                        return;
+                    } catch (Exception ex) {
+                        Log.w(TAG, "Unable to launch battery optimization settings: " + ex.getMessage());
+                    }
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("granted", isBatteryUnrestricted(ctx));
+            res.put("status", buildPermissionsStatus(ctx));
+            call.resolve(res);
+            return;
+        }
+
+        call.reject("Unsupported permission type: " + type);
+    }
+
+    @PermissionCallback
+    private void permissionResultCallback(PluginCall call) {
+        Context ctx = getContext();
+        String type = call.getString("type", "");
+        boolean granted = false;
+        if ("notifications".equals(type)) {
+            granted = isNotificationsGranted(ctx) || getPermissionState("notifications") == PermissionState.GRANTED;
+        } else if ("storage".equals(type)) {
+            granted = isAudioStorageGranted(ctx)
+                || getPermissionState("mediaAudio") == PermissionState.GRANTED
+                || getPermissionState("legacyStorage") == PermissionState.GRANTED;
+        } else if ("bluetooth".equals(type)) {
+            granted = isBluetoothGranted(ctx) || getPermissionState("bluetooth") == PermissionState.GRANTED;
+        }
+        JSObject res = new JSObject();
+        res.put("granted", granted);
+        res.put("status", buildPermissionsStatus(ctx));
+        call.resolve(res);
+    }
+
+    @ActivityCallback
+    private void batteryActivityResultCallback(PluginCall call, ActivityResult result) {
+        Context ctx = getContext();
+        JSObject res = new JSObject();
+        res.put("granted", isBatteryUnrestricted(ctx));
+        res.put("status", buildPermissionsStatus(ctx));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openAppSystemSettings(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            if (ctx == null) {
+                call.reject("Context unavailable");
+                return;
+            }
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Failed to open app settings: " + e.getMessage());
+        }
+    }
+
+    private void openNotificationSettingsInternal(Context ctx) {
+        try {
+            Intent intent = new Intent();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+            } else {
+                intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+        } catch (Exception ignored) {}
     }
 
     @Override

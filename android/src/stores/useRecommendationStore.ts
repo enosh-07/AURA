@@ -127,11 +127,11 @@ export const useRecommendationStore = create<RecommendationStoreState>((set, get
       try {
         set({ isComputing: true });
 
-        // Gather candidate tracks from library and online catalog
-        const { localTracks, onlineTracks, allTracks } = useLibraryStore.getState();
+        // Gather candidate tracks from library (including user likedTracks) and online catalog
+        const { localTracks, onlineTracks, allTracks, likedTracks } = useLibraryStore.getState();
         const { currentTrack, history } = useAudioStore.getState();
 
-        const combinedPool = [...localTracks, ...onlineTracks, ...allTracks];
+        const combinedPool = [...likedTracks, ...history, ...localTracks, ...onlineTracks, ...allTracks];
         const { dominantLanguage } = preferenceProfileService.getLanguageDominance();
 
         // Enrich sparse pool with multi-language trending

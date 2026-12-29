@@ -22,6 +22,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -202,6 +203,7 @@ public class AuraExoPlayerPlugin extends Plugin {
         String artwork = call.getString("artwork", null);
         long positionMs = call.getLong("positionMs", 0L);
         boolean autoplay = call.getBoolean("autoplay", true);
+        Double volumeObj = call.getDouble("volume");
 
         ensureServiceStarted(true);
 
@@ -212,14 +214,14 @@ public class AuraExoPlayerPlugin extends Plugin {
                 mainHandler.postDelayed(() -> {
                     ExoPlayer p2 = getPlayer();
                     if (p2 != null) {
-                        loadIntoPlayer(p2, mediaId, url, title, artist, album, artwork, positionMs, autoplay, call);
+                        loadIntoPlayer(p2, mediaId, url, title, artist, album, artwork, positionMs, autoplay, volumeObj, call);
                     } else {
                         call.reject("AuraPlaybackService player could not be initialized");
                     }
                 }, 150);
                 return;
             }
-            loadIntoPlayer(player, mediaId, url, title, artist, album, artwork, positionMs, autoplay, call);
+            loadIntoPlayer(player, mediaId, url, title, artist, album, artwork, positionMs, autoplay, volumeObj, call);
         });
     }
 
@@ -233,6 +235,7 @@ public class AuraExoPlayerPlugin extends Plugin {
             String artwork,
             long positionMs,
             boolean autoplay,
+            Double volumeObj,
             PluginCall call
     ) {
         try {
@@ -249,6 +252,14 @@ public class AuraExoPlayerPlugin extends Plugin {
             if (service != null) {
                 service.startForegroundWithNotification(title, artist);
             }
+            if (volumeObj != null && !Double.isNaN(volumeObj)) {
+                player.setVolume((float) Math.max(0.0, Math.min(1.0, volumeObj)));
+            }
+            int currentSessionId = player.getAudioSessionId();
+            if (currentSessionId > 0 && service != null && service.getAudioEffectsManager() != null) {
+                service.getAudioEffectsManager().attachToSession(currentSessionId);
+            }
+            player.pause();
             player.clearMediaItems();
             player.setMediaItem(mediaItem);
             player.prepare();
@@ -262,11 +273,6 @@ public class AuraExoPlayerPlugin extends Plugin {
             }
 
             startProgressTracking();
-
-            int currentSessionId = player.getAudioSessionId();
-            if (currentSessionId > 0 && service != null && service.getAudioEffectsManager() != null) {
-                service.getAudioEffectsManager().attachToSession(currentSessionId);
-            }
 
             JSObject ret = new JSObject();
             ret.put("loaded", true);
@@ -506,19 +512,55 @@ public class AuraExoPlayerPlugin extends Plugin {
     public void play(PluginCall call) {
         mainHandler.post(() -> {
             ExoPlayer player = getPlayer();
-            if (player != null) {
-                player.play();
-                startProgressTracking();
-                AuraPlaybackService service = AuraPlaybackService.getInstance();
-                if (service != null) {
-                    service.updateForegroundNotification(true);
-                }
+            if (player == null) {
                 JSObject ret = new JSObject();
-                ret.put("playing", true);
+                ret.put("playing", false);
+                ret.put("needsReload", true);
+                ret.put("playbackState", "IDLE");
+                ret.put("mediaItemCount", 0);
                 call.resolve(ret);
-            } else {
-                call.reject("Player not initialized");
+                return;
             }
+
+            int count = player.getMediaItemCount();
+            int state = player.getPlaybackState();
+            boolean hasError = player.getPlayerError() != null;
+            MediaItem curItem = player.getCurrentMediaItem();
+            String curId = curItem != null && curItem.mediaId != null ? curItem.mediaId : "";
+
+            if (count <= 0 || hasError) {
+                JSObject ret = new JSObject();
+                ret.put("playing", false);
+                ret.put("needsReload", true);
+                ret.put("playbackState", mapStateString(state));
+                ret.put("mediaItemCount", count);
+                ret.put("currentMediaId", curId);
+                if (hasError && player.getPlayerError() != null) {
+                    ret.put("error", player.getPlayerError().getMessage());
+                }
+                call.resolve(ret);
+                return;
+            }
+
+            if (state == Player.STATE_ENDED) {
+                player.seekTo(0);
+            }
+            if (state == Player.STATE_IDLE) {
+                player.prepare();
+            }
+            player.play();
+            startProgressTracking();
+            AuraPlaybackService service = AuraPlaybackService.getInstance();
+            if (service != null) {
+                service.updateForegroundNotification(true);
+            }
+            JSObject ret = new JSObject();
+            ret.put("playing", true);
+            ret.put("needsReload", false);
+            ret.put("playbackState", mapStateString(player.getPlaybackState()));
+            ret.put("mediaItemCount", count);
+            ret.put("currentMediaId", curId);
+            call.resolve(ret);
         });
     }
 
@@ -673,6 +715,89 @@ public class AuraExoPlayerPlugin extends Plugin {
             }
         }
         return fx;
+    }
+
+    @PluginMethod
+    public void applyAudioEffects(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled", true);
+        String preset = call.getString("preset", "Original");
+        String intensity = call.getString("intensity", "balanced");
+        Double bassStrength = call.getDouble("bassBoostStrength", 0.0);
+        Double virtStrength = call.getDouble("virtualizerStrength", 0.0);
+        Double preampDb = call.getDouble("preampGainDb", 0.0);
+        String qualityTier = call.getString("qualityTier", "HIGH");
+        Boolean bitPerfect = call.getBoolean("bitPerfect", false);
+        Boolean loudnessNormalization = call.getBoolean("loudnessNormalization", null);
+        com.getcapacitor.JSArray bandsArray = call.getArray("bands");
+        float[] gains = new float[5];
+        if (bandsArray != null) {
+            for (int i = 0; i < Math.min(5, bandsArray.length()); i++) {
+                try {
+                    gains[i] = (float) bandsArray.getDouble(i);
+                } catch (Exception e) {
+                    gains[i] = 0.0f;
+                }
+            }
+        }
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                if (loudnessNormalization != null) {
+                    fx.setLoudnessNormalization(loudnessNormalization);
+                }
+                fx.applyAudioEffects(
+                        enabled != null && enabled,
+                        preset,
+                        intensity,
+                        gains,
+                        bassStrength != null ? bassStrength.floatValue() : 0.0f,
+                        virtStrength != null ? virtStrength.floatValue() : 0.0f,
+                        preampDb != null ? preampDb.floatValue() : 0.0f,
+                        qualityTier,
+                        bitPerfect != null && bitPerfect
+                );
+                JSObject ret = fx.getCapabilities();
+                ret.put("applied", true);
+                call.resolve(ret);
+            } else {
+                call.reject("Audio effects manager unavailable");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setLoudnessNormalization(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled", false);
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                fx.setLoudnessNormalization(enabled != null && enabled);
+                JSObject ret = new JSObject();
+                ret.put("enabled", enabled != null && enabled);
+                call.resolve(ret);
+            } else {
+                call.reject("Audio effects manager unavailable");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setQualityTier(PluginCall call) {
+        String qualityTier = call.getString("qualityTier", "HIGH");
+        Boolean bitPerfect = call.getBoolean("bitPerfect", false);
+        Log.i(TAG, "Quality Tier requested: " + qualityTier + " (bitPerfect=" + (bitPerfect != null && bitPerfect) + ")");
+        mainHandler.post(() -> {
+            AuraAudioEffectsManager fx = getAudioEffectsManager();
+            if (fx != null) {
+                fx.setQualityTier(qualityTier, bitPerfect != null && bitPerfect);
+                JSObject ret = new JSObject();
+                ret.put("qualityTier", qualityTier);
+                ret.put("bitPerfect", bitPerfect != null && bitPerfect);
+                call.resolve(ret);
+            } else {
+                call.reject("Audio effects manager unavailable");
+            }
+        });
     }
 
     @PluginMethod
@@ -972,29 +1097,42 @@ public class AuraExoPlayerPlugin extends Plugin {
             boolean isSpatialEnabled = false;
             int immersiveLevel = 0;
             boolean headTracking = false;
+            boolean canSpatializeMusic = false;
+            int spatializationMode = 0;
+            int spatializationLevel = 0;
+            JSArray supportedMasks = new JSArray();
 
-            if (Build.VERSION.SDK_INT >= 32) {
-                try {
-                    Context ctx = getContext();
-                    if (ctx != null) {
-                        android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-                        if (am != null) {
-                            android.media.Spatializer spatializer = am.getSpatializer();
-                            isSpatialAvailable = spatializer.isAvailable();
-                            isSpatialEnabled = spatializer.isEnabled();
-                            immersiveLevel = spatializer.getImmersiveAudioLevel();
-                            if (Build.VERSION.SDK_INT >= 33) {
-                                headTracking = spatializer.isHeadTrackerAvailable();
-                            }
+            try {
+                Context ctx = getContext();
+                if (ctx != null) {
+                    SpatialAudioHelper spatialHelper = new SpatialAudioHelper(ctx);
+                    isSpatialAvailable = spatialHelper.isSpatializerAvailable();
+                    isSpatialEnabled = spatialHelper.isSpatializerEnabled();
+                    Integer lvl = spatialHelper.getImmersiveLevel();
+                    immersiveLevel = lvl != null ? lvl : 0;
+                    headTracking = spatialHelper.isHeadTrackingAvailable();
+                    canSpatializeMusic = spatialHelper.canMusicBeSpatialized();
+                    Integer mode = spatialHelper.getSpatializationMode();
+                    spatializationMode = mode != null ? mode : 0;
+                    Integer spLevel = spatialHelper.getSpatializationLevel();
+                    spatializationLevel = spLevel != null ? spLevel : 0;
+                    int[] masks = spatialHelper.getSupportedChannelMasks();
+                    if (masks != null) {
+                        for (int m : masks) {
+                            supportedMasks.put(m);
                         }
                     }
-                } catch (Exception ignored) {}
-            }
+                }
+            } catch (Exception ignored) {}
 
             deviceCaps.put("isSpatializerAvailable", isSpatialAvailable);
             deviceCaps.put("isSpatializerEnabled", isSpatialEnabled);
             deviceCaps.put("immersiveAudioLevel", immersiveLevel);
             deviceCaps.put("isHeadTrackingSupported", headTracking);
+            deviceCaps.put("canSpatializeMusic", canSpatializeMusic);
+            deviceCaps.put("spatializationMode", spatializationMode);
+            deviceCaps.put("spatializationLevel", spatializationLevel);
+            deviceCaps.put("supportedChannelMasks", supportedMasks);
             deviceCaps.put("isDolbyAtmosPassthroughSupported", hasEac3Joc || (Build.VERSION.SDK_INT >= 29 && hasEac3));
 
             ret.put("deviceCapabilities", deviceCaps);
@@ -1352,13 +1490,23 @@ public class AuraExoPlayerPlugin extends Plugin {
 
     public static void notifyAudioFormatChanged(androidx.media3.common.Format format) {
         latestAudioFormat = format;
-        if (activeInstance == null || format == null) return;
+        if (format == null) return;
+        String mime = format.sampleMimeType != null ? format.sampleMimeType : "audio/mp4a-latm";
+        String codecStr = format.codecs != null ? format.codecs : "mp4a.40.2";
+        int kbps = format.bitrate > 0 ? format.bitrate / 1000 : -1;
+        int ch = format.channelCount > 0 ? format.channelCount : 2;
+        int hz = format.sampleRate > 0 ? format.sampleRate : 44100;
+        Log.i(TAG, "Stream Format: " + (kbps > 0 ? kbps + " kbps" : "unknown kbps")
+                + " | mime=" + mime + " | codec=" + codecStr
+                + " | sampleRate=" + hz + " Hz | channels=" + ch);
+
+        if (activeInstance == null) return;
         JSObject data = new JSObject();
-        data.put("sampleMimeType", format.sampleMimeType != null ? format.sampleMimeType : "audio/mp4a-latm");
-        data.put("codecs", format.codecs != null ? format.codecs : "mp4a.40.2");
-        data.put("bitrate", format.bitrate > 0 ? format.bitrate / 1000 : -1);
-        data.put("channelCount", format.channelCount > 0 ? format.channelCount : 2);
-        data.put("sampleRate", format.sampleRate > 0 ? format.sampleRate : 44100);
+        data.put("sampleMimeType", mime);
+        data.put("codecs", codecStr);
+        data.put("bitrate", kbps);
+        data.put("channelCount", ch);
+        data.put("sampleRate", hz);
 
         boolean isAtmos = "audio/eac3-joc".equalsIgnoreCase(format.sampleMimeType) ||
                 (format.channelCount > 2 && format.codecs != null && format.codecs.toLowerCase().contains("joc"));

@@ -69,11 +69,64 @@ export interface DownloadRecord {
 // ---------------------------------------------------------------------------
 
 const IDB_PREFIX = 'aura_download_';
+const DOWNLOAD_PREFS_KEY = 'aura_download_prefs_v1';
 const toKey = (id: string) => `${IDB_PREFIX}${id}`;
 const MAX_CONCURRENT_DOWNLOADS = 3;
 
+export interface DownloadPreferences {
+  wifiOnly: boolean;
+  maxCacheMb: number; // 0 = Unlimited, otherwise cap in MiB for 'aura' offline vault
+}
+
+const DEFAULT_DOWNLOAD_PREFS: DownloadPreferences = {
+  wifiOnly: false,
+  maxCacheMb: 0,
+};
+
+export function loadDownloadPreferences(): DownloadPreferences {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(DOWNLOAD_PREFS_KEY) : null;
+    if (!raw) return { ...DEFAULT_DOWNLOAD_PREFS };
+    const parsed = JSON.parse(raw);
+    return {
+      wifiOnly: Boolean(parsed?.wifiOnly),
+      maxCacheMb:
+        typeof parsed?.maxCacheMb === 'number' && Number.isFinite(parsed.maxCacheMb) && parsed.maxCacheMb >= 0
+          ? parsed.maxCacheMb
+          : 0,
+    };
+  } catch {
+    return { ...DEFAULT_DOWNLOAD_PREFS };
+  }
+}
+
+export function saveDownloadPreferences(prefs: DownloadPreferences): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DOWNLOAD_PREFS_KEY, JSON.stringify(prefs));
+    }
+  } catch {}
+}
+
+export function checkDownloadNetworkAllowed(wifiOnly: boolean): { allowed: boolean; reason?: string } {
+  if (!wifiOnly) return { allowed: true };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { allowed: false, reason: 'Offline: No network connection available' };
+  }
+  const conn = typeof navigator !== 'undefined' ? (navigator as any).connection : undefined;
+  const connType = typeof conn?.type === 'string' ? conn.type.toLowerCase() : '';
+  if (connType && connType !== 'wifi' && connType !== 'ethernet' && connType !== 'unknown') {
+    return {
+      allowed: false,
+      reason: 'Paused: Wi-Fi Only Offline Mode is enabled',
+    };
+  }
+  return { allowed: true };
+}
+
 // Active in-flight cancellations
 const activeControllers = new Map<string, AbortController>();
+let batchCancelRequested = false;
 
 // Concurrency queue
 interface QueuedJob {
@@ -606,6 +659,23 @@ function queueDownload(track: Track, destination: DownloadDestination): Promise<
 // ---------------------------------------------------------------------------
 
 export const DownloadManager = {
+  getPreferences(): DownloadPreferences {
+    return loadDownloadPreferences();
+  },
+
+  setPreferences(updates: Partial<DownloadPreferences>): DownloadPreferences {
+    const current = loadDownloadPreferences();
+    const next: DownloadPreferences = {
+      wifiOnly: typeof updates.wifiOnly === 'boolean' ? updates.wifiOnly : current.wifiOnly,
+      maxCacheMb:
+        typeof updates.maxCacheMb === 'number' && Number.isFinite(updates.maxCacheMb) && updates.maxCacheMb >= 0
+          ? updates.maxCacheMb
+          : current.maxCacheMb,
+    };
+    saveDownloadPreferences(next);
+    return next;
+  },
+
   subscribe(fn: DownloadListener): () => void {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -848,17 +918,80 @@ export const DownloadManager = {
   },
 
   /**
-   * Batch downloads a list of tracks (e.g. from an album or playlist) into AURA offline storage.
+   * Cancels any running or queued batch download cleanly.
+   */
+  async cancelBatchDownload(): Promise<void> {
+    batchCancelRequested = true;
+    for (let i = downloadQueue.length - 1; i >= 0; i--) {
+      const job = downloadQueue[i];
+      job.reject(new Error('Batch download cancelled by user'));
+      downloadQueue.splice(i, 1);
+    }
+    for (const [key, controller] of Array.from(activeControllers.entries())) {
+      controller.abort();
+      activeControllers.delete(key);
+      const record = await loadRecord(key);
+      if (record && (record.status === 'downloading' || record.status === 'pending')) {
+        await saveRecord({ ...record, status: 'cancelled', progress: 0, error: 'Cancelled' });
+      }
+    }
+  },
+
+  /**
+   * Trims oldest 'aura' offline files when storage exceeds maxCacheMb (> 0).
+   */
+  async enforceCacheLimit(maxCacheMb: number, protectedTrackIds?: Set<string>): Promise<{ evictedCount: number; bytesFreed: number }> {
+    if (!Number.isFinite(maxCacheMb) || maxCacheMb <= 0) {
+      return { evictedCount: 0, bytesFreed: 0 };
+    }
+    const maxBytes = maxCacheMb * 1024 * 1024;
+    const records = await this.getOfflineAuraTracks();
+    // Oldest first for LRU/FIFO cache eviction
+    const oldestFirst = [...records].sort((a, b) => (a.downloadedAt || 0) - (b.downloadedAt || 0));
+    let totalBytes = oldestFirst.reduce((sum, r) => sum + (r.fileSizeBytes || 0), 0);
+    let evictedCount = 0;
+    let bytesFreed = 0;
+
+    for (const rec of oldestFirst) {
+      if (totalBytes <= maxBytes) break;
+      if (protectedTrackIds?.has(rec.trackId)) continue;
+      const size = rec.fileSizeBytes || 0;
+      await this.deleteDownload(rec.trackId, 'aura');
+      totalBytes -= size;
+      bytesFreed += size;
+      evictedCount++;
+    }
+    return { evictedCount, bytesFreed };
+  },
+
+  /**
+   * Batch downloads a list of tracks (e.g. from an album, playlist, or Liked Songs) into AURA offline storage.
    */
   async downloadBatch(
     tracks: Track[],
     destination: DownloadDestination = 'aura',
     onProgress?: (completed: number, total: number) => void
   ): Promise<DownloadRecord[]> {
+    const prefs = loadDownloadPreferences();
+    const netCheck = checkDownloadNetworkAllowed(destination === 'aura' && prefs.wifiOnly);
+    if (!netCheck.allowed) {
+      throw new Error(netCheck.reason || 'Paused: Wi-Fi Only Offline Mode is enabled');
+    }
+
+    batchCancelRequested = false;
     const results: DownloadRecord[] = [];
+    const protectedIds = new Set(tracks.map((t) => t.id));
     let completedCount = 0;
 
     for (const track of tracks) {
+      if (batchCancelRequested) {
+        break;
+      }
+      const perTrackNetCheck = checkDownloadNetworkAllowed(destination === 'aura' && prefs.wifiOnly);
+      if (!perTrackNetCheck.allowed) {
+        throw new Error(perTrackNetCheck.reason || 'Paused: Wi-Fi Only Offline Mode is enabled');
+      }
+
       try {
         const isAlreadyDownloaded = await this.isTrackDownloaded(track.id, destination);
         if (isAlreadyDownloaded) {
@@ -869,11 +1002,16 @@ export const DownloadManager = {
           results.push(dl);
         }
       } catch (err) {
+        if (batchCancelRequested) break;
         console.warn(`[DownloadManager] Batch download failed for track ${track.title}:`, err);
       } finally {
         completedCount++;
         onProgress?.(completedCount, tracks.length);
       }
+    }
+
+    if (destination === 'aura' && prefs.maxCacheMb > 0) {
+      await this.enforceCacheLimit(prefs.maxCacheMb, protectedIds);
     }
     return results;
   },

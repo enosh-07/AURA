@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { Track, LyricsMode } from '../../types/audio';
+import { computeLyricLineProgress } from '../../utils/lyricsProgress';
 
 interface IntegratedLyricsPanelProps {
   currentTrack: Track;
@@ -238,6 +239,12 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
                 }
               }
 
+              const nextLineTime = idx + 1 < lines.length ? lines[idx + 1]?.time : undefined;
+              const lineProgress = isActive
+                ? computeLyricLineProgress(currentTime, line.time, nextLineTime)
+                : 0;
+              const sweepPct = Math.round(lineProgress * 100);
+
               return (
                 <div
                   key={idx}
@@ -249,9 +256,18 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
                     .padStart(2, '0')}`}
                 >
                   <p
+                    style={
+                      isActive
+                        ? {
+                            backgroundImage: `linear-gradient(90deg, #ffffff ${sweepPct}%, rgba(255,255,255,0.44) ${Math.min(100, sweepPct + 10)}%)`,
+                            WebkitBackgroundClip: 'text',
+                            color: 'transparent',
+                          }
+                        : undefined
+                    }
                     className={`tracking-normal leading-relaxed transition-colors duration-200 ${
                       isActive
-                        ? 'text-white text-[19px] sm:text-[21px] font-bold'
+                        ? 'text-[19px] sm:text-[21px] font-bold'
                         : isPast
                         ? 'text-slate-300/70 text-[16px] sm:text-[17px] font-medium'
                         : 'text-slate-300/80 text-[16px] sm:text-[17px] font-medium'
@@ -340,7 +356,13 @@ export const IntegratedLyricsPanel: React.FC<IntegratedLyricsPanelProps> = ({
         <div className="px-3 py-1 flex items-center justify-between text-[10px] text-white/40">
           <div className="flex items-center gap-1">
             <BadgeCheck className="w-3 h-3 text-aura-cyan" />
-            <span>{provenance.provider} • Verified Stream</span>
+            <span>
+              {provenance.provider === 'original_source'
+                ? 'Synced Lyrics • Original'
+                : provenance.provider === 'AURA_Universal_Neural_Lyrics_Engine_v2'
+                ? 'Synced Lyrics • Neural Translate'
+                : `${provenance.provider} • Verified Stream`}
+            </span>
           </div>
           <span>AURA Sound</span>
         </div>

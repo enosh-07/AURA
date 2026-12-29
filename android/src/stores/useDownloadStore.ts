@@ -24,6 +24,9 @@ interface DownloadStoreState {
   // Batch & Storage Telemetry
   isBatchDownloading: boolean;
   batchProgress: BatchProgress | null;
+  batchError: string | null;
+  wifiOnlyDownloads: boolean;
+  maxCacheMb: number;
   storageUsage: StorageUsageTelemetry;
 
   // Actions
@@ -34,6 +37,9 @@ interface DownloadStoreState {
   downloadToPhone: (track: Track) => Promise<DownloadRecord>;
   downloadToAura: (track: Track) => Promise<DownloadRecord>;
   downloadBatch: (tracks: Track[], destination?: DownloadDestination) => Promise<void>;
+  cancelBatchDownload: () => Promise<void>;
+  setWifiOnlyDownloads: (enabled: boolean) => void;
+  setMaxCacheMb: (mb: number) => Promise<void>;
   cancelDownload: (trackId: string, destination?: DownloadDestination) => Promise<void>;
   retryDownload: (trackId: string, destination?: DownloadDestination) => Promise<DownloadRecord>;
   removeDownload: (trackId: string, destination?: DownloadDestination) => Promise<void>;
@@ -54,6 +60,9 @@ export const useDownloadStore = create<DownloadStoreState>((set, get) => ({
 
   isBatchDownloading: false,
   batchProgress: null,
+  batchError: null,
+  wifiOnlyDownloads: DownloadManager.getPreferences().wifiOnly,
+  maxCacheMb: DownloadManager.getPreferences().maxCacheMb,
   storageUsage: { bytesUsed: 0, trackCount: 0, formattedSize: '0 MB' },
 
   openDownloadModal: (track: Track) => {
@@ -133,6 +142,7 @@ export const useDownloadStore = create<DownloadStoreState>((set, get) => ({
     if (tracks.length === 0) return;
     set({
       isBatchDownloading: true,
+      batchError: null,
       batchProgress: { completed: 0, total: tracks.length, percent: 0 },
     });
 
@@ -147,8 +157,31 @@ export const useDownloadStore = create<DownloadStoreState>((set, get) => ({
         });
       });
       await get().loadDownloads();
+    } catch (err: any) {
+      set({ batchError: err?.message || 'Batch download stopped' });
+      await get().loadDownloads();
     } finally {
       set({ isBatchDownloading: false, batchProgress: null });
+    }
+  },
+
+  cancelBatchDownload: async () => {
+    await DownloadManager.cancelBatchDownload();
+    set({ isBatchDownloading: false, batchProgress: null, batchError: null });
+    await get().loadDownloads();
+  },
+
+  setWifiOnlyDownloads: (enabled: boolean) => {
+    const next = DownloadManager.setPreferences({ wifiOnly: !!enabled });
+    set({ wifiOnlyDownloads: next.wifiOnly, batchError: null });
+  },
+
+  setMaxCacheMb: async (mb: number) => {
+    const next = DownloadManager.setPreferences({ maxCacheMb: mb });
+    set({ maxCacheMb: next.maxCacheMb });
+    if (next.maxCacheMb > 0) {
+      await DownloadManager.enforceCacheLimit(next.maxCacheMb);
+      await get().loadDownloads();
     }
   },
 

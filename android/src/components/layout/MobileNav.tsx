@@ -20,7 +20,7 @@ export const MobileNav: React.FC = () => {
       style={{
         paddingBottom: 'var(--safe-area-bottom, 0px)',
       }}
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pb-1 pointer-events-none select-none transition-all"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pt-3 pb-1 bg-gradient-to-t from-[var(--aura-bg,#07070a)] via-[var(--aura-bg,#07070a)]/95 to-transparent pointer-events-none select-none transition-all"
     >
       <div
         style={{

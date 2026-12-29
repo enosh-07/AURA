@@ -43,8 +43,90 @@ export interface LyricsState {
   translationProvenance?: LyricsTranslationProvenance;
 }
 
-export type QualityTier = 'STANDARD' | 'HIGH' | 'LOSSLESS' | 'HI_RES_LOSSLESS';
-export type QualityPreference = 'AUTO' | 'STANDARD' | 'HIGH' | 'LOSSLESS' | 'HI_RES_LOSSLESS';
+export type StreamBitrateTier = 'LOW' | 'STANDARD' | 'HIGH';
+export type QualityTier = 'LOW' | 'STANDARD' | 'HIGH' | 'LOSSLESS' | 'HI_RES_LOSSLESS';
+export type QualityPreference = 'AUTO' | 'LOW' | 'STANDARD' | 'HIGH' | 'LOSSLESS' | 'HI_RES_LOSSLESS';
+
+export interface StreamQualityParameters {
+  id: StreamBitrateTier;
+  bitrateKbps: number;
+  label: string;
+  qualityLevel: 'Low' | 'Medium' | 'High';
+  dataRateBytesPerSec: number;
+  fileSize1MinMB: number;
+  estimatedDataPerHourMB: number;
+  sampleRateLabel: string;
+  sampleRateHz: number;
+  channelsLabel: string;
+  frequencyResponse: string;
+  streamSuffix: '_96.mp4' | '_160.mp4' | '_320.mp4';
+}
+
+export const STREAM_QUALITY_PARAMETERS: Record<StreamBitrateTier, StreamQualityParameters> = {
+  LOW: {
+    id: 'LOW',
+    bitrateKbps: 90,
+    label: '90 kbps',
+    qualityLevel: 'Low',
+    dataRateBytesPerSec: 11250,
+    fileSize1MinMB: 0.67,
+    estimatedDataPerHourMB: 40.5,
+    sampleRateLabel: '44.1 / 48 kHz',
+    sampleRateHz: 44100,
+    channelsLabel: 'Mono / Stereo',
+    frequencyResponse: '~14–15 kHz',
+    streamSuffix: '_96.mp4',
+  },
+  STANDARD: {
+    id: 'STANDARD',
+    bitrateKbps: 160,
+    label: '160 kbps',
+    qualityLevel: 'Medium',
+    dataRateBytesPerSec: 20000,
+    fileSize1MinMB: 1.20,
+    estimatedDataPerHourMB: 72.0,
+    sampleRateLabel: '44.1 / 48 kHz',
+    sampleRateHz: 44100,
+    channelsLabel: 'Stereo',
+    frequencyResponse: '~17–18 kHz',
+    streamSuffix: '_160.mp4',
+  },
+  HIGH: {
+    id: 'HIGH',
+    bitrateKbps: 320,
+    label: '320 kbps',
+    qualityLevel: 'High',
+    dataRateBytesPerSec: 40000,
+    fileSize1MinMB: 2.40,
+    estimatedDataPerHourMB: 144.0,
+    sampleRateLabel: '44.1 / 48 kHz',
+    sampleRateHz: 44100,
+    channelsLabel: 'Stereo',
+    frequencyResponse: '~20 kHz',
+    streamSuffix: '_320.mp4',
+  },
+};
+
+export function normalizeStreamingQualityPreference(pref?: string | null): 'AUTO' | StreamBitrateTier {
+  if (!pref) return 'AUTO';
+  const upper = pref.trim().toUpperCase();
+  if (upper === 'LOW') return 'LOW';
+  if (upper === 'STANDARD') return 'STANDARD';
+  if (upper === 'HIGH' || upper === 'LOSSLESS' || upper === 'HI_RES_LOSSLESS') return 'HIGH';
+  return 'AUTO';
+}
+
+export function getStreamQualityParameters(tierOrBitrate: QualityPreference | QualityTier | number): StreamQualityParameters {
+  if (typeof tierOrBitrate === 'number') {
+    if (tierOrBitrate <= 128) return STREAM_QUALITY_PARAMETERS.LOW;
+    if (tierOrBitrate <= 224) return STREAM_QUALITY_PARAMETERS.STANDARD;
+    return STREAM_QUALITY_PARAMETERS.HIGH;
+  }
+  const upper = String(tierOrBitrate || 'HIGH').toUpperCase();
+  if (upper === 'LOW') return STREAM_QUALITY_PARAMETERS.LOW;
+  if (upper === 'STANDARD') return STREAM_QUALITY_PARAMETERS.STANDARD;
+  return STREAM_QUALITY_PARAMETERS.HIGH;
+}
 
 export type AacProfilePreference = 'aac_lc' | 'xhe_aac' | 'alac_lossless' | 'he_aac_sbr';
 export type BluetoothCodecPreference = 'auto' | 'ldac' | 'aptx_adaptive' | 'lc3_le' | 'aac_standard';
@@ -524,6 +606,12 @@ export interface DataUsageReport {
   effectiveTier: QualityTier;
   codec: string;
   bitrate: number;
+  dataRateBytesPerSec: number;
+  frequencyResponse: string;
+  qualityLevel: string;
+  channelsLabel: string;
+  networkDownlinkMbps?: number | null;
+  networkEffectiveType?: string | null;
   sourceType: 'remote' | 'cached' | 'local';
   estimatedDataPerMinMB: number;
   estimatedDataPerHourMB: number;

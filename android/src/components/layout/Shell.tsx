@@ -1,31 +1,32 @@
-import React, { useEffect, Suspense } from 'react';
+import React, { useEffect, useState, Suspense } from 'react';
 import { useUIStore } from '../../stores/useUIStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useAnalyticsStore } from '../../stores/useAnalyticsStore';
 import { useRecommendationStore } from '../../stores/useRecommendationStore';
+import { useDownloadStore } from '../../stores/useDownloadStore';
 
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { MobileNav } from './MobileNav';
 import { MiniPlayer } from '../player/MiniPlayer';
-import { DynamicIsland } from '../player/DynamicIsland';
-import { FullscreenPlayer } from '../player/FullscreenPlayer';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { playbackCoordinator } from '../../services/playbackCoordinator.service';
 
-// Fast Path Core Views
+// Fast Path Core View (immediately painted on cold start)
 import { HomeView } from '../views/HomeView';
-import { SearchView } from '../views/SearchView';
-import { LibraryView } from '../views/LibraryView';
-import { PlaylistView } from '../views/PlaylistView';
-import { ArtistView } from '../views/ArtistView';
-import { AlbumView } from '../views/AlbumView';
 
-// Code-split Secondary Heavy Views & Overlays (Lazy-Loaded for instant startup & resume)
+// Code-split Secondary Views & Overlays (loaded strictly on demand so cold start stays instant)
+const SearchView = React.lazy(() => import('../views/SearchView').then((m) => ({ default: m.SearchView })));
+const LibraryView = React.lazy(() => import('../views/LibraryView').then((m) => ({ default: m.LibraryView })));
+const PlaylistView = React.lazy(() => import('../views/PlaylistView').then((m) => ({ default: m.PlaylistView })));
+const ArtistView = React.lazy(() => import('../views/ArtistView').then((m) => ({ default: m.ArtistView })));
+const AlbumView = React.lazy(() => import('../views/AlbumView').then((m) => ({ default: m.AlbumView })));
 const InsightsView = React.lazy(() => import('../views/InsightsView').then((m) => ({ default: m.InsightsView })));
 const SettingsView = React.lazy(() => import('../settings/SettingsView').then((m) => ({ default: m.SettingsView })));
 const ProfileView = React.lazy(() => import('../views/ProfileView').then((m) => ({ default: m.ProfileView })));
 
+const FullscreenPlayer = React.lazy(() => import('../player/FullscreenPlayer').then((m) => ({ default: m.FullscreenPlayer })));
+const DynamicIsland = React.lazy(() => import('../player/DynamicIsland').then((m) => ({ default: m.DynamicIsland })));
 const AudioLabModal = React.lazy(() => import('../audioLab/AudioLabModal').then((m) => ({ default: m.AudioLabModal })));
 const SleepTimerModal = React.lazy(() => import('../common/SleepTimerModal').then((m) => ({ default: m.SleepTimerModal })));
 const AuraCompanionModal = React.lazy(() => import('../ai/AuraCompanionModal').then((m) => ({ default: m.AuraCompanionModal })));
@@ -38,6 +39,7 @@ const AuraRewindModal = React.lazy(() => import('../insights/AuraRewindModal').t
 const SongCreditsModal = React.lazy(() => import('../common/SongCreditsModal').then((m) => ({ default: m.SongCreditsModal })));
 const DownloadModal = React.lazy(() => import('../downloads/DownloadModal').then((m) => ({ default: m.DownloadModal })));
 const GuestMigrationModal = React.lazy(() => import('../common/GuestMigrationModal').then((m) => ({ default: m.GuestMigrationModal })));
+const PermissionsOnboardingModal = React.lazy(() => import('../common/PermissionsOnboardingModal').then((m) => ({ default: m.PermissionsOnboardingModal })));
 
 import { useAudioStore } from '../../stores/useAudioStore';
 import { realtimeSync } from '../../services/realtimeSync';
@@ -47,14 +49,26 @@ import { ErrorBoundary } from '../common/ErrorBoundary';
 
 export const Shell: React.FC = () => {
   const activeView = useUIStore((state) => state.activeView);
+  const isFullscreenPlayerOpen = useUIStore((state) => state.isFullscreenPlayerOpen);
+  const isAudioLabOpen = useUIStore((state) => state.isAudioLabOpen);
+  const isSleepTimerOpen = useUIStore((state) => state.isSleepTimerOpen);
+  const isAICompanionOpen = useUIStore((state) => state.isAICompanionOpen);
+  const isQueueDrawerOpen = useUIStore((state) => state.isQueueDrawerOpen);
+  const isQualityPanelOpen = useUIStore((state) => state.isQualityPanelOpen);
+  const isRewindOpen = useUIStore((state) => state.isRewindOpen);
   const isCommandPaletteOpen = useUIStore((state) => state.isCommandPaletteOpen);
   const isCreditsModalOpen = useUIStore((state) => state.isCreditsModalOpen);
   const creditsTrack = useUIStore((state) => state.creditsTrack);
   const closeCreditsModal = useUIStore((state) => state.closeCreditsModal);
+
+  const isAuthModalOpen = useAuthStore((state) => state.isAuthModalOpen);
+  const isDownloadModalOpen = useDownloadStore((state) => state.isDownloadModalOpen);
+
   const loadInitialData = useLibraryStore((state) => state.loadInitialData);
   const loadHistory = useAnalyticsStore((state) => state.loadHistory);
   const checkAuth = useAuthStore((state) => state.checkAuth);
   const currentTrack = useAudioStore((state) => state.currentTrack);
+  const [hasSettledFirstPaint, setHasSettledFirstPaint] = useState(false);
 
   useEffect(() => {
     const unregisterBack = registerAndroidBackButtonHandler();
@@ -65,12 +79,13 @@ export const Shell: React.FC = () => {
 
   useEffect(() => {
     let isMounted = true;
+    let bootTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function initApp() {
       // Immediately reconcile with active native ExoPlayer session if Activity recreated from Recents
       playbackCoordinator.reconcileWithNativePlayer().catch(() => {});
 
-      // Run auth check, library hydration, history, and recommendation engine concurrently
+      // Run auth check, library hydration, and history concurrently without blocking initial frame
       await Promise.allSettled([
         checkAuth().catch((err) => console.warn('Auth initialization fallback:', err)),
         loadInitialData(),
@@ -79,11 +94,19 @@ export const Shell: React.FC = () => {
       ]);
 
       if (isMounted) {
+        setHasSettledFirstPaint(true);
         useRecommendationStore.getState().initialize().catch(() => {});
       }
     }
 
-    initApp();
+    // Yield one animation frame so the initial Home shell paints before heavy IDB/SQLite hydration starts
+    const rafId = typeof requestAnimationFrame !== 'undefined'
+      ? requestAnimationFrame(() => {
+          bootTimer = setTimeout(() => {
+            initApp();
+          }, 0);
+        })
+      : ((bootTimer = setTimeout(() => initApp(), 0)) as unknown as number);
 
     const unsubscribe = realtimeSync.subscribe((event) => {
       if (
@@ -97,6 +120,8 @@ export const Shell: React.FC = () => {
 
     return () => {
       isMounted = false;
+      if (typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(rafId);
+      if (bootTimer) clearTimeout(bootTimer);
       unsubscribe();
     };
   }, [checkAuth, loadInitialData, loadHistory]);
@@ -163,6 +188,7 @@ export const Shell: React.FC = () => {
               }
             >
               {renderView()}
+              <div className="h-4 shrink-0 md:hidden" aria-hidden="true" />
             </Suspense>
           </ErrorBoundary>
         </main>
@@ -176,37 +202,51 @@ export const Shell: React.FC = () => {
         </ErrorBoundary>
       </div>
 
-      {/* Floating Dynamic Island & Live Mobile Capsule */}
-      <ErrorBoundary isInline fallbackTitle="Dynamic Island">
-        <DynamicIsland />
-      </ErrorBoundary>
+      {/* Floating Dynamic Island (lazy-mounted only when track exists) */}
+      {currentTrack && (
+        <ErrorBoundary isInline fallbackTitle="Dynamic Island">
+          <Suspense fallback={null}>
+            <DynamicIsland />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
-      {/* Global Modals & Overlays */}
-      <ErrorBoundary
-        isOverlay
-        fallbackTitle="Player Error"
-        onReset={() => {
-          try {
-            useUIStore.getState().setFullscreenPlayerOpen(false);
-          } catch (e) {
-            console.warn('[Shell] Error resetting player overlay:', e);
-          }
-        }}
-      >
-        <FullscreenPlayer />
-      </ErrorBoundary>
+      {/* Global Overlays & Modals (strictly lazy-mounted only when opened) */}
+      {isFullscreenPlayerOpen && currentTrack && (
+        <ErrorBoundary
+          isOverlay
+          fallbackTitle="Player Error"
+          onReset={() => {
+            try {
+              useUIStore.getState().setFullscreenPlayerOpen(false);
+            } catch (e) {
+              console.warn('[Shell] Error resetting player overlay:', e);
+            }
+          }}
+        >
+          <Suspense fallback={null}>
+            <FullscreenPlayer />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
       <Suspense fallback={null}>
-        <AudioLabModal />
-        <SleepTimerModal />
-        <AuraCompanionModal />
-        <QueueDrawer />
+        {isAudioLabOpen && <AudioLabModal />}
+        {isSleepTimerOpen && <SleepTimerModal />}
+        {isAICompanionOpen && <AuraCompanionModal />}
+        {isQueueDrawerOpen && <QueueDrawer />}
         {isCommandPaletteOpen && <CommandPalette />}
-        <AuthModal />
-        <AudioQualityPanel />
-        <GuestMigrationModal />
-        <DownloadModal />
-        <DeviceSelectorModal />
-        <AuraRewindModal />
+        {isAuthModalOpen && <AuthModal />}
+        {isQualityPanelOpen && <AudioQualityPanel />}
+        {isDownloadModalOpen && <DownloadModal />}
+        {isRewindOpen && <AuraRewindModal />}
+        {hasSettledFirstPaint && (
+          <>
+            <GuestMigrationModal />
+            <DeviceSelectorModal />
+            <PermissionsOnboardingModal />
+          </>
+        )}
         {isCreditsModalOpen && (
           <SongCreditsModal
             isOpen={isCreditsModalOpen}
@@ -218,4 +258,3 @@ export const Shell: React.FC = () => {
     </div>
   );
 };
-

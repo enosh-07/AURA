@@ -6,6 +6,7 @@ import { TrackRow } from '../common/TrackRow';
 import { apiClient } from '../../services/apiClient';
 import { Track } from '../../types/audio';
 import { useDownloadStore } from '../../stores/useDownloadStore';
+import { useIncrementalList } from '../../hooks/useIncrementalList';
 import {
   Play,
   Shuffle,
@@ -41,8 +42,10 @@ export const PlaylistView: React.FC = () => {
   const toggleShuffle = useAudioStore((state) => state.toggleShuffle);
 
   const downloadBatch = useDownloadStore((state) => state.downloadBatch);
+  const cancelBatchDownload = useDownloadStore((state) => state.cancelBatchDownload);
   const isBatchDownloading = useDownloadStore((state) => state.isBatchDownloading);
   const batchProgress = useDownloadStore((state) => state.batchProgress);
+  const batchError = useDownloadStore((state) => state.batchError);
   const isDownloadedToAura = useDownloadStore((state) => state.isDownloadedToAura);
 
   const [isEditing, setIsEditing] = useState(false);
@@ -87,6 +90,12 @@ export const PlaylistView: React.FC = () => {
     const mins = Math.floor(seconds / 60);
     return `${mins} min ${seconds % 60} sec`;
   };
+
+  const playlistWindow = useIncrementalList(playlistTracks, {
+    initialCount: 40,
+    stepCount: 40,
+    resetKey: playlist?.id || '',
+  });
 
   // Reveal compact sticky title header when hero scrolls out of view
   useEffect(() => {
@@ -423,6 +432,17 @@ export const PlaylistView: React.FC = () => {
               )}
             </button>
 
+            {isBatchDownloading && (
+              <button
+                type="button"
+                onClick={() => cancelBatchDownload()}
+                className="flex items-center gap-1 px-3 py-2.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-300 text-xs font-bold transition-all shrink-0 active:scale-95"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            )}
+
             {isEphemeralMix ? (
               <button
                 onClick={handleSaveMixToLibrary}
@@ -458,18 +478,39 @@ export const PlaylistView: React.FC = () => {
         </div>
       </div>
 
+      {/* Batch Error Notice (e.g. Wi-Fi Only Guard) */}
+      {batchError && (
+        <div className="px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+          {batchError}
+        </div>
+      )}
+
       {/* Playlist Track List */}
       <div className="flex flex-col gap-1 bg-aura-card/40 rounded-3xl p-3 border border-aura-border">
         {playlistTracks.length > 0 ? (
-          playlistTracks.map((track, idx) => (
-            <TrackRow
-              key={`${track.id}-${idx}`}
-              track={track}
-              index={idx}
-              playlistContext={playlistTracks}
-              onRemoveFromPlaylist={() => removeTrackFromPlaylist(playlist.id, track.id)}
-            />
-          ))
+          <>
+            {playlistWindow.visibleItems.map((track, idx) => (
+              <div key={`${track.id}-${idx}`} style={{ contentVisibility: 'auto', containIntrinsicSize: '64px' }}>
+                <TrackRow
+                  track={track}
+                  index={idx}
+                  playlistContext={playlistTracks}
+                  onRemoveFromPlaylist={() => removeTrackFromPlaylist(playlist.id, track.id)}
+                />
+              </div>
+            ))}
+            {playlistWindow.hasMore && (
+              <div ref={playlistWindow.sentinelRef} className="py-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={playlistWindow.showMore}
+                  className="px-4 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-slate-300 transition-colors"
+                >
+                  Load more ({playlistWindow.remainingCount} remaining)
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <div className="p-12 text-center text-aura-muted text-xs">
             This playlist has no tracks yet. Use "Add to Playlist" from any song row to curate it!

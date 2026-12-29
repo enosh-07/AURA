@@ -71,6 +71,28 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /**
+ * Ensures extracted accent colors maintain legible luminance on obsidian dark surfaces
+ * and readable contrast when paired with dark text inside active pills/buttons.
+ */
+export function ensureAccessibleAccentRgb(rgb: [number, number, number]): [number, number, number] {
+  let [r, g, b] = rgb;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const targetLum = 138;
+  if (lum < targetLum) {
+    // Preserve hue while lifting dark colors (e.g., dark crimson) into vibrant legible range
+    const mix = Math.min(0.75, (targetLum - lum) / Math.max(1, 255 - lum));
+    const maxCh = Math.max(r, g, b, 1);
+    const tintR = Math.round((r / maxCh) * 255);
+    const tintG = Math.round((g / maxCh) * 255);
+    const tintB = Math.round((b / maxCh) * 255);
+    r = Math.min(255, Math.round(r + (Math.max(tintR, 90) - r) * mix + mix * 55));
+    g = Math.min(255, Math.round(g + (Math.max(tintG, 75) - g) * mix + mix * 45));
+    b = Math.min(255, Math.round(b + (Math.max(tintB, 75) - b) * mix + mix * 45));
+  }
+  return [r, g, b];
+}
+
+/**
  * Extracts a balanced 3-color palette from an image URL using a downsampled 32x32 canvas.
  * Safe, asynchronous, non-blocking, and never interferes with audio playback.
  */
@@ -165,21 +187,23 @@ export async function extractArtworkPalette(
         // Sort by vibrant score
         colorBuckets.sort((a, b) => b.score - a.score);
 
-        const primaryRgb = colorBuckets[0].rgb;
+        const rawPrimaryRgb = colorBuckets[0].rgb;
+        const primaryRgb = ensureAccessibleAccentRgb(rawPrimaryRgb);
 
         // Find a distinct secondary color
-        let secondaryRgb = colorBuckets[0].rgb;
+        let secondaryRgb = rawPrimaryRgb;
         for (let j = 1; j < colorBuckets.length; j++) {
           const c = colorBuckets[j].rgb;
           const diff =
-            Math.abs(c[0] - primaryRgb[0]) +
-            Math.abs(c[1] - primaryRgb[1]) +
-            Math.abs(c[2] - primaryRgb[2]);
+            Math.abs(c[0] - rawPrimaryRgb[0]) +
+            Math.abs(c[1] - rawPrimaryRgb[1]) +
+            Math.abs(c[2] - rawPrimaryRgb[2]);
           if (diff > 90) {
             secondaryRgb = c;
             break;
           }
         }
+        secondaryRgb = ensureAccessibleAccentRgb(secondaryRgb);
 
         const primaryHex = `rgb(${primaryRgb[0]}, ${primaryRgb[1]}, ${primaryRgb[2]})`;
         const secondaryHex = `rgb(${secondaryRgb[0]}, ${secondaryRgb[1]}, ${secondaryRgb[2]})`;
@@ -215,7 +239,7 @@ export async function extractArtworkPalette(
 }
 
 function createPaletteFromHex(hex: string): ArtworkPalette {
-  const rgb = hexToRgb(hex);
+  const rgb = ensureAccessibleAccentRgb(hexToRgb(hex));
   const primary = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
   const secondary = `rgb(${Math.round(rgb[0] * 0.7)}, ${Math.round(rgb[1] * 0.5)}, ${Math.min(255, Math.round(rgb[2] * 1.3))})`;
   const ambient = `rgb(${Math.max(8, Math.round(rgb[0] * 0.08))}, ${Math.max(8, Math.round(rgb[1] * 0.08))}, ${Math.max(12, Math.round(rgb[2] * 0.12))})`;

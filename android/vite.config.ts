@@ -9,6 +9,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
+          if (id.includes('@wasm-audio-decoders') || id.includes('ogg-opus-decoder')) return 'decoders-vendor';
           if (id.includes('framer-motion')) return 'motion-vendor';
           if (id.includes('lucide-react')) return 'icons-vendor';
           if (id.includes('@supabase')) return 'supabase-vendor';

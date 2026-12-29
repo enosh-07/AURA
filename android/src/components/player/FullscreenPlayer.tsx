@@ -13,7 +13,6 @@ import { PlayerTransportControls } from './PlayerTransportControls';
 import { PlayerSecondaryBar } from './PlayerSecondaryBar';
 import { CompactIntegratedCard } from './CompactIntegratedCard';
 import { IntegratedLyricsPanel } from './IntegratedLyricsPanel';
-import { AmbientModeView } from './AmbientModeView';
 import { FluidAuroraMesh } from '../design-system/FluidAuroraMesh';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { extractArtworkPalette, ArtworkPalette } from '../../utils/paletteExtractor';
@@ -45,7 +44,6 @@ import {
   Repeat,
   Repeat1,
   Shuffle,
-  Sparkles,
   ListMusic,
   Play,
   Pause,
@@ -115,8 +113,6 @@ export const FullscreenPlayer: React.FC = () => {
 
   const artworkMode = useSettingsStore((state) => state.appearance.nowPlayingArtworkMode || 'balanced');
   const setNowPlayingArtworkMode = useSettingsStore((state) => state.setNowPlayingArtworkMode);
-  const isAmbientModeOpen = useUIStore((state) => state.isAmbientModeOpen);
-  const setAmbientModeOpen = useUIStore((state) => state.setAmbientModeOpen);
 
   const [isDownloaded, setIsDownloaded] = useState(false);
 
@@ -388,8 +384,17 @@ export const FullscreenPlayer: React.FC = () => {
     }
   };
 
-  // Determine truthful quality label for shortcut badge
-  const qualityLabel = presentation.qualityBadgeLabel;
+  // Determine clean quality label for shortcut pill ("Auto" or exact bitrate)
+  const qualityLabel =
+    streamingPref === 'AUTO'
+      ? 'Auto'
+      : streamingPref === 'LOW'
+      ? '90k'
+      : streamingPref === 'STANDARD'
+      ? '160k'
+      : presentation.isLossless
+      ? presentation.qualityBadgeLabel
+      : '320k';
 
   // High-resolution artwork URL with fallback to procedural SVG
   const highResArtwork =
@@ -499,7 +504,6 @@ export const FullscreenPlayer: React.FC = () => {
               onOpenDevicePicker={() => setDevicePickerOpen(true)}
               onShare={handleShare}
               copied={copied}
-              onOpenAmbientMode={() => setAmbientModeOpen(true)}
               onTouchStart={handleHeaderTouchStart}
               onTouchEnd={handleHeaderTouchEnd}
             />
@@ -862,7 +866,8 @@ export const FullscreenPlayer: React.FC = () => {
               ======================================================================= */}
           <section
             ref={lyricsSectionRef}
-            className="min-h-full w-full flex flex-col justify-start px-4 sm:px-6 pt-4 pb-16 shrink-0"
+            style={{ paddingTop: 'max(calc(var(--safe-area-top, 0px) + 12px), 24px)' }}
+            className="min-h-full w-full flex flex-col justify-start px-4 sm:px-6 pb-16 shrink-0"
           >
             <IntegratedLyricsPanel
               currentTrack={currentTrack}
@@ -936,17 +941,6 @@ export const FullscreenPlayer: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
-                {/* Ambient Mode */}
-                <button
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    setAmbientModeOpen(true);
-                  }}
-                  className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] text-left text-sm font-medium text-aura-cyan active:scale-[0.98] transition-all"
-                >
-                  <Sparkles className="w-4 h-4 text-aura-cyan" />
-                  <span>Ambient Mode</span>
-                </button>
                 {/* View Album */}
                 {currentTrack.albumId && (
                   <button
@@ -972,6 +966,18 @@ export const FullscreenPlayer: React.FC = () => {
                 >
                   <Sliders className="w-4 h-4 text-white/70" />
                   <span>Equalizer</span>
+                </button>
+
+                {/* Quality */}
+                <button
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    setQualityPanelOpen(true);
+                  }}
+                  className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] text-left text-sm font-medium text-white/90 active:scale-[0.98] transition-all"
+                >
+                  <Radio className="w-4 h-4 text-aura-cyan" />
+                  <span>Quality ({qualityLabel})</span>
                 </button>
 
                 {/* Sleep Timer */}
@@ -1152,17 +1158,6 @@ export const FullscreenPlayer: React.FC = () => {
               </div>
             </div>
           </div>
-        )}
-        {/* =========================================================================
-            AMBIENT MODE OVERLAY (FLOWING LYRICS & AMBIENT VISUALS - IMAGE 1)
-            ========================================================================= */}
-        {isAmbientModeOpen && currentTrack && (
-          <AmbientModeView
-            currentTrack={currentTrack}
-            highResArtwork={highResArtwork}
-            palette={palette}
-            onClose={() => setAmbientModeOpen(false)}
-          />
         )}
       </div>
     </ErrorBoundary>

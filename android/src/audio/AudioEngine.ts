@@ -1,10 +1,14 @@
 import { NativeExoPlayer, checkIsExoPlayerAvailable, type LiveStreamFormat, type AudioRouteInfo, type NativeEqualizerCapabilities } from '../platform/nativeExoPlayer';
 import { isAndroid } from '../platform/platform';
+import { shouldReloadOnResume } from '../utils/resumeRecovery';
 import {
   Track,
   AudioLabSettings,
   QualityPreference,
   QualityTier,
+  StreamBitrateTier,
+  STREAM_QUALITY_PARAMETERS,
+  getStreamQualityParameters,
   DataUsageReport,
   AacProfilePreference,
   BluetoothCodecPreference,
@@ -40,6 +44,7 @@ export class AudioEngine {
 
   // Native AndroidX Media3 ExoPlayer Engine State
   private isNativePlayerActive = false;
+  private lastPausedAtMs = 0;
   private lastSeekTimestamp = 0;
   private lastSeekTargetSec = 0;
   private isExoPlayerSupported: boolean | null = null;
@@ -63,6 +68,7 @@ export class AudioEngine {
   private isCrossfading: boolean = false;
   private loudnessNormalization: boolean = true;
   private targetUserVolume: number = 1.0;
+  private transientDuckScale: number = 1.0;
   private crossfadeFadeTimer: any = null;
   private pendingCrossfadeIn: boolean = false;
 
@@ -75,7 +81,7 @@ export class AudioEngine {
   private isBufferingUnderrun = false;
 
   // Real-time Quality & Data Usage State
-  private requestedQualityPreference: QualityPreference = 'HIGH';
+  private requestedQualityPreference: QualityPreference = 'AUTO';
   private effectiveQualityTier: QualityTier = 'HIGH';
   private actualBitrate: number = 320;
   private actualCodec: string = 'AAC';
@@ -220,6 +226,9 @@ export class AudioEngine {
 
     // Listen for network / decoder dropouts and gracefully switch to WASM decoder for FLAC & Opus
     this.audio.addEventListener('error', () => {
+      if (this.isNativePlayerActive || !this.currentTrackRef || !this.audio.getAttribute('src')) {
+        return;
+      }
       if (
         this.currentTrackRef &&
         (this.currentTrackRef.codec === 'FLAC' ||
@@ -247,18 +256,58 @@ export class AudioEngine {
       }
     });
 
-    // Start adaptive quality monitor for AUTO mode
+    // Start adaptive quality monitor & live network listener for AUTO mode
     if (typeof window !== 'undefined') {
-      window.setInterval(() => {
-        if (this.requestedQualityPreference === 'AUTO' && this.currentTrackRef && !this.audio.paused) {
+      const checkAutoQuality = () => {
+        const isPlayingActive = this.isNativePlayerActive ? this.isNativePlaying : !this.audio.paused;
+        if (this.requestedQualityPreference === 'AUTO' && this.currentTrackRef && isPlayingActive) {
           const evalRes = this.evaluateAdaptiveTier(this.currentTrackRef);
           if (evalRes.tier !== this.effectiveQualityTier) {
             console.log('[AudioEngine Adaptive] Quality transition:', this.effectiveQualityTier, '->', evalRes.tier, 'Reason:', evalRes.reason);
             this.switchQualityTier('AUTO').catch(() => {});
           }
         }
-      }, 5000);
+      };
+
+      window.setInterval(checkAutoQuality, 5000);
+      if (typeof navigator !== 'undefined' && (navigator as any).connection?.addEventListener) {
+        try {
+          (navigator as any).connection.addEventListener('change', () => {
+            if (this.requestedQualityPreference === 'AUTO' && this.currentTrackRef) {
+              const optimal = this.getOptimalQualityForNetwork();
+              if (optimal !== this.effectiveQualityTier) {
+                console.log('[AudioEngine Network] Speed change detected -> switching Auto tier:', optimal);
+                this.switchQualityTier('AUTO').catch(() => {});
+              }
+            }
+          });
+        } catch {}
+      }
     }
+  }
+
+  public getNetworkSpeedInfo(): {
+    downlinkMbps: number | null;
+    effectiveType: string | null;
+    saveData: boolean;
+    recommendedTier: StreamBitrateTier;
+  } {
+    if (typeof navigator !== 'undefined' && 'connection' in navigator) {
+      const conn = (navigator as any).connection;
+      const downlinkMbps = typeof conn?.downlink === 'number' && !Number.isNaN(conn.downlink) ? conn.downlink : null;
+      const effectiveType = typeof conn?.effectiveType === 'string' ? conn.effectiveType : null;
+      const saveData = !!conn?.saveData;
+      const rec = this.getOptimalQualityForNetwork();
+      const recommendedTier: StreamBitrateTier =
+        rec === 'LOW' ? 'LOW' : rec === 'STANDARD' ? 'STANDARD' : 'HIGH';
+      return { downlinkMbps, effectiveType, saveData, recommendedTier };
+    }
+    return {
+      downlinkMbps: null,
+      effectiveType: null,
+      saveData: false,
+      recommendedTier: 'HIGH',
+    };
   }
 
   public getBufferedAhead(): number {
@@ -275,82 +324,114 @@ export class AudioEngine {
   }
 
   public evaluateAdaptiveTier(track: Track): { tier: QualityTier; reason: string } {
-    const isOnline = !!(track.isOnline || track.id.startsWith('saavn_') || track.audioUrl?.includes('saavncdn.com'));
+    const isOnline = !!(track.isOnline || track.id.startsWith('saavn_') || track.id.startsWith('itunes_') || track.audioUrl?.includes('saavncdn.com') || track.audioUrl?.includes('/online/'));
     const isFlacMaster = track.codec === 'FLAC' || track.isLocal;
 
     const now = Date.now();
     const timeSinceDowngrade = (now - this.lastDowngradeTimestamp) / 1000;
     const curBuffer = this.getBufferedAhead();
+    const isPlayingActive = this.isNativePlayerActive ? this.isNativePlaying : !this.audio.paused;
+    const playTime = this.isNativePlayerActive ? this.nativeCurrentTimeSec : this.audio.currentTime;
 
-    // 1. If buffer underrun or critically low lookahead (<3.0s) while playing, downgrade to STANDARD
-    if (this.isBufferingUnderrun || (curBuffer < 3.0 && !this.audio.paused && this.audio.currentTime > 5)) {
+    // 1. If severe buffer underrun or critically low lookahead (<3.0s) while playing, step down cleanly by network capacity
+    if (this.isBufferingUnderrun || (curBuffer < 3.0 && isPlayingActive && playTime > 5)) {
       this.lastDowngradeTimestamp = now;
       this.healthyBufferConsecutiveCount = 0;
-      this.adaptationReason = 'Buffer underrun detected (<3.0s buffer) - Adapted to 160 kbps Data Saver to avoid stuttering';
+      const stepDownTier: StreamBitrateTier = this.effectiveQualityTier === 'STANDARD' || curBuffer < 1.0 ? 'LOW' : 'STANDARD';
+      const stepParams = STREAM_QUALITY_PARAMETERS[stepDownTier];
+      this.adaptationReason = `Low buffer (<3.0s) detected - Auto adapted to ${stepParams.label} (${stepParams.dataRateBytesPerSec.toLocaleString()} B/s)`;
       return {
-        tier: 'STANDARD',
+        tier: stepDownTier,
         reason: this.adaptationReason,
       };
     }
 
-    // 2. Recovery Hysteresis: do not upgrade back to HIGH within 30s of a downgrade
-    if (timeSinceDowngrade < 30) {
-      this.adaptationReason = `Recovery hysteresis active (${Math.round(30 - timeSinceDowngrade)}s remaining) - Maintaining 160 kbps Data Saver`;
+    // 2. Recovery Hysteresis: maintain adapted tier for 25s before stepping up again
+    if (timeSinceDowngrade < 25) {
+      const heldTier: StreamBitrateTier = this.effectiveQualityTier === 'LOW' ? 'LOW' : 'STANDARD';
+      const heldParams = STREAM_QUALITY_PARAMETERS[heldTier];
+      this.adaptationReason = `Network recovery stabilizing (${Math.round(25 - timeSinceDowngrade)}s remaining) - Holding ${heldParams.label}`;
       return {
-        tier: 'STANDARD',
+        tier: heldTier,
         reason: this.adaptationReason,
       };
     }
 
-    // 3. If buffer is consistently deep (>25s lookahead) for consecutive checks, upgrade to HIGH
-    if (curBuffer > 25) {
+    // 3. If buffer is consistently deep (>20s lookahead), honor full network-supported speed (320 kbps)
+    if (curBuffer > 20) {
       this.healthyBufferConsecutiveCount++;
       if (this.healthyBufferConsecutiveCount >= 2) {
         if (isFlacMaster && !isOnline) {
-          this.adaptationReason = 'Deep buffer & high throughput verified - Stepped up to Bit-Perfect Lossless FLAC';
+          this.adaptationReason = 'Local lossless file & healthy buffer - Native lossless playback';
           return {
             tier: 'LOSSLESS',
             reason: this.adaptationReason,
           };
         }
-        this.adaptationReason = 'Robust buffer ahead (>25s lookahead) - Streamed at 320 kbps High Fidelity';
+        const netOptimal = this.getOptimalQualityForNetwork();
         return {
-          tier: 'HIGH',
-          reason: this.adaptationReason,
+          tier: netOptimal,
+          reason: this.adaptationReason || 'Auto: High buffer stability',
         };
       }
     }
 
-    // 4. Default to network optimal
+    // 4. Default directly to live network speed evaluation (90 / 160 / 320 kbps)
     const optimal = this.getOptimalQualityForNetwork();
     return {
-      tier: (optimal === 'HI_RES_LOSSLESS' || optimal === 'LOSSLESS') && isOnline ? 'HIGH' : optimal,
-      reason: this.adaptationReason || 'Auto adaptive: Balanced bandwidth profile',
+      tier: optimal,
+      reason: this.adaptationReason || 'Auto: Matched to live network speed',
     };
   }
 
   public getDataUsageReport(): DataUsageReport {
     const bitrate = this.actualBitrate;
-    // Data per hour in MB ≈ bitrate in kbps × 0.45
+    const params = getStreamQualityParameters(bitrate);
+    // Exact byte rate ratio: bitrate (kbps) * 1000 / 8 (bytes/sec)
+    const dataRateBytesPerSec = bitrate === 90 || bitrate === 160 || bitrate === 320
+      ? params.dataRateBytesPerSec
+      : Math.round((bitrate * 1000) / 8);
+    // Exact 1-min size & 1-hr size matching 90 / 160 / 320 chart (~0.67 MB / ~1.20 MB / ~2.40 MB)
+    const estimatedDataPerMinMB = bitrate === 90 || bitrate === 160 || bitrate === 320
+      ? params.fileSize1MinMB
+      : Math.round(((dataRateBytesPerSec * 60) / 1_000_000) * 100) / 100;
     const estimatedDataPerHourMB = Math.round(bitrate * 0.45 * 10) / 10;
-    // Data per minute in MB ≈ bitrate in kbps × 0.0075
-    const estimatedDataPerMinMB = Math.round(bitrate * 0.0075 * 100) / 100;
 
     let totalBufferedEnd = 0;
     try {
-      if (this.audio.buffered && this.audio.buffered.length > 0) {
+      if (this.isNativePlayerActive) {
+        totalBufferedEnd = this.nativeCurrentTimeSec + this.nativeBufferedAheadSec;
+      } else if (this.audio.buffered && this.audio.buffered.length > 0) {
         totalBufferedEnd = this.audio.buffered.end(this.audio.buffered.length - 1);
       }
     } catch {}
 
-    const bytesReceivedBytes = Math.round(totalBufferedEnd * ((bitrate * 1000) / 8));
+    const bytesReceivedBytes = Math.round(totalBufferedEnd * dataRateBytesPerSec);
     const bytesReceivedMB = Math.round((bytesReceivedBytes / (1024 * 1024)) * 100) / 100;
+
+    let downlinkMbps: number | null = null;
+    let effectiveType: string | null = null;
+    if (typeof navigator !== 'undefined' && 'connection' in navigator) {
+      const conn = (navigator as any).connection;
+      if (typeof conn?.downlink === 'number' && !Number.isNaN(conn.downlink)) {
+        downlinkMbps = conn.downlink;
+      }
+      if (typeof conn?.effectiveType === 'string') {
+        effectiveType = conn.effectiveType;
+      }
+    }
 
     return {
       selectedPreference: this.requestedQualityPreference,
       effectiveTier: this.effectiveQualityTier,
       codec: this.actualCodec,
-      bitrate: this.actualBitrate,
+      bitrate,
+      dataRateBytesPerSec,
+      frequencyResponse: params.frequencyResponse,
+      qualityLevel: params.qualityLevel,
+      channelsLabel: params.channelsLabel,
+      networkDownlinkMbps: downlinkMbps,
+      networkEffectiveType: effectiveType,
       sourceType: this.streamSourceType,
       estimatedDataPerMinMB,
       estimatedDataPerHourMB,
@@ -363,6 +444,22 @@ export class AudioEngine {
   }
 
   private lastNativeQueueSignature = '';
+  private lastNativeFxSignature = '';
+  private nativeFxSyncTimer: any = null;
+
+  public setRequestedQualityPreference(pref: QualityPreference): void {
+    this.requestedQualityPreference = pref || 'HIGH';
+    this.lastNativeFxSignature = '';
+    if (pref !== 'AUTO') {
+      this.actualBitrate = getStreamQualityParameters(pref).bitrateKbps;
+    }
+    if (this.isExoPlayerSupported && typeof (NativeExoPlayer as any).setQualityTier === 'function') {
+      NativeExoPlayer.setQualityTier!({
+        qualityTier: this.requestedQualityPreference,
+        bitPerfect: this.isBitPerfect,
+      }).catch(() => {});
+    }
+  }
 
   public isUsingNativeExoPlayer(): boolean {
     return this.isNativePlayerActive;
@@ -393,8 +490,8 @@ export class AudioEngine {
     }
     if (!targetUrl) return '';
 
-    const pref: QualityPreference = prefOverride || this.requestedQualityPreference || 'HIGH';
-    const effectiveTier: QualityTier = pref === 'AUTO' ? 'HIGH' : (pref as QualityTier);
+    const pref: QualityPreference = prefOverride || this.requestedQualityPreference || 'AUTO';
+    const effectiveTier: QualityTier = pref === 'AUTO' ? this.getOptimalQualityForNetwork() : (pref as QualityTier);
 
     const isBlob = targetUrl.startsWith('blob:');
     const isLocalFileUri =
@@ -412,11 +509,16 @@ export class AudioEngine {
 
     if (srcUrl.includes('/stream')) {
       const base = srcUrl.split('?')[0];
-      const tierVal = effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr' ? 'STANDARD' : 'HIGH';
+      const tierVal: StreamBitrateTier =
+        effectiveTier === 'LOW'
+          ? 'LOW'
+          : effectiveTier === 'STANDARD'
+          ? 'STANDARD'
+          : 'HIGH';
       return `${base}?tier=${tierVal}${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
     }
     if (srcUrl.includes('saavncdn.com')) {
-      const targetSuffix = effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr' ? '_160.mp4' : '_320.mp4';
+      const targetSuffix = getStreamQualityParameters(effectiveTier).streamSuffix;
       return srcUrl.replace(/_(160|320|96)\.mp4/, targetSuffix);
     }
     return srcUrl;
@@ -527,11 +629,11 @@ export class AudioEngine {
 
   public setLoudnessNormalization(enabled: boolean): void {
     this.loudnessNormalization = !!enabled;
+    if (this.isExoPlayerSupported && typeof NativeExoPlayer.setLoudnessNormalization === 'function') {
+      NativeExoPlayer.setLoudnessNormalization({ enabled: this.loudnessNormalization }).catch(() => {});
+    }
     if (this.lastAppliedAudioLabSettings) {
       this.applyAudioLabSettings(this.lastAppliedAudioLabSettings);
-    } else if (this.isExoPlayerSupported) {
-      const gainDb = this.loudnessNormalization && !this.isBitPerfect ? 2.2 : 0.0;
-      NativeExoPlayer.setPreamp({ gainDb }).catch(() => {});
     }
   }
 
@@ -546,8 +648,13 @@ export class AudioEngine {
     return Math.min(1, Math.pow(clamped, 0.58));
   }
 
+  public setTransientDuckScale(scale: number): void {
+    this.transientDuckScale = Math.max(0.1, Math.min(1.0, Number.isFinite(scale) ? scale : 1.0));
+    this.applyHardwareVolume(this.computePerceptualVolumeGain(this.targetUserVolume));
+  }
+
   private applyHardwareVolume(gain: number): void {
-    const clamped = Math.max(0, Math.min(1, gain));
+    const clamped = Math.max(0, Math.min(1, gain * this.transientDuckScale));
     if (this.isNativePlayerActive) {
       NativeExoPlayer.setVolume({ volume: clamped }).catch(() => {});
     }
@@ -731,6 +838,7 @@ export class AudioEngine {
     });
 
     NativeExoPlayer.addListener('audioSessionChanged', () => {
+      this.lastNativeFxSignature = '';
       if (this.lastAppliedAudioLabSettings) {
         this.syncSettingsToNativePlayer(this.lastAppliedAudioLabSettings);
       }
@@ -999,33 +1107,32 @@ export class AudioEngine {
   }
 
   /**
-   * Evaluates client network conditions to recommend optimal streaming quality tier
+   * Evaluates client network speed/conditions to select optimal quality (90 / 160 / 320 kbps)
    */
-  public getOptimalQualityForNetwork(): QualityTier {
+  public getOptimalQualityForNetwork(): StreamBitrateTier {
     if (typeof navigator !== 'undefined' && 'connection' in navigator) {
       const conn = (navigator as any).connection;
       if (conn?.saveData) {
-        this.adaptationReason = 'Data Saver mode active in system settings: 160 kbps stream selected';
-        return 'STANDARD';
+        this.adaptationReason = 'Data Saver active: Auto selected 90 kbps (11,250 B/s)';
+        return 'LOW';
       }
       const effectiveType = conn?.effectiveType;
       const downlink = conn?.downlink;
-      if (effectiveType === 'slow-2g' || effectiveType === '2g') {
-        this.adaptationReason = '2G network condition detected: Standard Data Saver selected';
+      if (effectiveType === 'slow-2g' || effectiveType === '2g' || (typeof downlink === 'number' && downlink < 0.8)) {
+        const speedTag = typeof downlink === 'number' ? `${downlink.toFixed(1)} Mbps` : (effectiveType || '2G');
+        this.adaptationReason = `Slow network (${speedTag}): Auto selected 90 kbps (11,250 B/s)`;
+        return 'LOW';
+      }
+      if (effectiveType === '3g' || (typeof downlink === 'number' && downlink < 3.0)) {
+        const speedTag = typeof downlink === 'number' ? `${downlink.toFixed(1)} Mbps` : (effectiveType || '3G');
+        this.adaptationReason = `Moderate connection (${speedTag}): Auto selected 160 kbps (20,000 B/s)`;
         return 'STANDARD';
       }
-      if (effectiveType === '3g' || (typeof downlink === 'number' && downlink < 2)) {
-        this.adaptationReason = 'Moderate connection speed (<2 Mbps): Standard 160 kbps stream selected';
-        return 'STANDARD';
-      }
-      if (typeof downlink === 'number' && downlink >= 6) {
-        this.adaptationReason = 'High-speed connection detected (>6 Mbps): 320 kbps Max Stream selected';
-        return 'HIGH';
-      }
-      this.adaptationReason = 'Stable network connection: 320 kbps stream selected';
+      const fastTag = typeof downlink === 'number' ? `${downlink.toFixed(1)} Mbps` : (effectiveType || '4G/Wi-Fi');
+      this.adaptationReason = `High-speed connection (${fastTag}): Auto selected 320 kbps (40,000 B/s)`;
       return 'HIGH';
     }
-    this.adaptationReason = 'Default network profile: 320 kbps stream selected';
+    this.adaptationReason = 'High-speed default profile: Auto selected 320 kbps (40,000 B/s)';
     return 'HIGH';
   }
 
@@ -1087,6 +1194,9 @@ export class AudioEngine {
     }
     this.currentTrackRef = track;
     this.currentSignedUrl = options?.signedUrl ?? null;
+    if (!options?.isRetry) {
+      this.latestLiveStreamFormat = null;
+    }
 
     let localOfflineUrl: string | null = null;
     try {
@@ -1114,13 +1224,17 @@ export class AudioEngine {
 
     this.stopSynthesizer();
     this.stopPcmSource();
-    this.initAudioContext();
+    if (!this.isExoPlayerSupported || !!track.fileBlob || !!options?.forceWasmDecoder) {
+      this.initAudioContext();
+    }
 
-    // Clean up previous playback pipeline and abort any pending media fetches
+    // Clean up previous HTML5 playback pipeline without firing spurious empty-src errors
     try {
       this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
+      if (this.audio.getAttribute('src')) {
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      }
     } catch {}
 
     this.streamStartTime = performance.now();
@@ -1211,34 +1325,45 @@ export class AudioEngine {
       const isFlac = track.codec === 'FLAC' || targetUrl.endsWith('.flac') || (track.audioUrl?.endsWith('.flac') ?? false) || !!track.isLocal;
       this.streamSourceType = (isBlob || !!localOfflineUrl) ? 'local' : 'remote';
 
-      // Dynamic stream variant switching based on quality mode & AAC profile
+      // Dynamic stream variant switching strictly based on exact 90 / 160 / 320 kbps quality tier
       if (isJioSaavn) {
         this.actualCodec = 'AAC';
         const qTitle = encodeURIComponent(track.title || '');
         const qArtist = encodeURIComponent(track.artist || '');
-        if (effectiveTier === 'STANDARD' || this.aacProfile === 'he_aac_sbr') {
-          // Data Saver: 160 kbps AAC stream
+        if (effectiveTier === 'LOW') {
+          if (targetUrl.includes('/stream')) {
+            const base = targetUrl.split('?')[0];
+            targetUrl = `${base}?tier=LOW${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
+          } else {
+            targetUrl = targetUrl.replace(/_(160|320|96)\.mp4/, '_96.mp4');
+          }
+          this.actualBitrate = 90;
+          this.effectiveQualityTier = 'LOW';
+          this.isQualitySupported = true;
+          this.unsupportedReason = '';
+          this.audio.preload = 'metadata';
+        } else if (effectiveTier === 'STANDARD') {
           if (targetUrl.includes('/stream')) {
             const base = targetUrl.split('?')[0];
             targetUrl = `${base}?tier=STANDARD${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
           } else {
-            targetUrl = targetUrl.replace('_320.mp4', '_160.mp4').replace('_96.mp4', '_160.mp4');
+            targetUrl = targetUrl.replace(/_(160|320|96)\.mp4/, '_160.mp4');
           }
           this.actualBitrate = 160;
-          this.actualCodec = this.aacProfile === 'he_aac_sbr' ? 'HE-AAC (SBR)' : 'AAC';
+          this.effectiveQualityTier = 'STANDARD';
           this.isQualitySupported = true;
           this.unsupportedReason = '';
-          // Data Saver buffering strategy: metadata preload, avoid preloading entire song
           this.audio.preload = 'metadata';
         } else {
-          // High / Lossless request on JioSaavn: deliver maximum authentic 320 kbps AAC
+          // 320 kbps High Quality AAC stream
           if (targetUrl.includes('/stream')) {
             const base = targetUrl.split('?')[0];
             targetUrl = `${base}?tier=HIGH${qTitle ? `&title=${qTitle}` : ''}${qArtist ? `&artist=${qArtist}` : ''}`;
           } else {
-            targetUrl = targetUrl.replace('_160.mp4', '_320.mp4').replace('_96.mp4', '_320.mp4');
+            targetUrl = targetUrl.replace(/_(160|320|96)\.mp4/, '_320.mp4');
           }
           this.actualBitrate = 320;
+          this.effectiveQualityTier = 'HIGH';
           if (this.aacProfile === 'xhe_aac') {
             this.actualCodec = 'xHE-AAC (DRC)';
             this.applyAacProfileDrc();
@@ -1249,14 +1374,12 @@ export class AudioEngine {
           }
 
           if (pref === 'LOSSLESS' || pref === 'HI_RES_LOSSLESS') {
-            this.effectiveQualityTier = 'HIGH';
             this.isQualitySupported = false;
             this.unsupportedReason = 'Lossless (FLAC) is not supplied by the online provider for this track. Streamed at maximum authentic 320 kbps AAC.';
           } else {
             this.isQualitySupported = true;
             this.unsupportedReason = '';
           }
-          // Max Stream buffering strategy: full auto lookahead for uninterrupted playback
           this.audio.preload = 'auto';
         }
       } else if (isAudius) {
@@ -1335,6 +1458,8 @@ export class AudioEngine {
         const album = track.album || 'AURA Master';
 
         const willAutoplay = options?.autoplay ?? true;
+        const fullGain = this.computePerceptualVolumeGain(this.targetUserVolume);
+        const initialNativeVolume = shouldCrossfadeIn ? Math.max(0.08, fullGain * 0.15) : fullGain;
         try {
           this.lastNativeQueueSignature = '';
           await NativeExoPlayer.load({
@@ -1346,11 +1471,11 @@ export class AudioEngine {
             artwork,
             positionMs: Math.round((options?.resumeTime || 0) * 1000),
             autoplay: willAutoplay,
+            volume: initialNativeVolume,
           });
           this.isNativePlaying = willAutoplay;
           this.onPlayingChangedCallback?.(willAutoplay);
           this.syncSettingsToNativePlayer();
-          const fullGain = this.computePerceptualVolumeGain(this.targetUserVolume);
           if (shouldCrossfadeIn) {
             const fadeInMs = Math.min(2000, Math.max(400, Math.round(this.crossfadeDuration * 500)));
             this.runVolumeFade(Math.max(0.08, fullGain * 0.15), fullGain, fadeInMs);
@@ -1626,7 +1751,14 @@ export class AudioEngine {
 
   public setBitPerfectMode(enabled: boolean): void {
     this.isBitPerfect = enabled;
+    this.lastNativeFxSignature = '';
     this.setPlaybackMode(enabled ? 'clean' : 'enhanced');
+    if (this.isExoPlayerSupported && typeof (NativeExoPlayer as any).setQualityTier === 'function') {
+      NativeExoPlayer.setQualityTier!({
+        qualityTier: this.requestedQualityPreference || 'HIGH',
+        bitPerfect: enabled,
+      }).catch(() => {});
+    }
   }
 
   public getBitPerfectMode(): boolean {
@@ -1768,6 +1900,7 @@ export class AudioEngine {
   }
 
   public pause(): void {
+    this.lastPausedAtMs = Date.now();
     if (this.isNativePlayerActive) {
       NativeExoPlayer.pause().catch(() => {});
       this.isNativePlaying = false;
@@ -1791,9 +1924,32 @@ export class AudioEngine {
     }
   }
 
+  public async checkNativeNeedsReload(expectedTrackId: string, isOnlineStream: boolean): Promise<boolean> {
+    if (!this.isNativePlayerActive) return false;
+    const pausedDurationMs = this.lastPausedAtMs > 0 ? Math.max(0, Date.now() - this.lastPausedAtMs) : 0;
+    try {
+      const status = await NativeExoPlayer.getPlaybackStatus();
+      return shouldReloadOnResume({
+        playbackState: status?.playbackState,
+        mediaItemCount: (status as any)?.mediaItemCount,
+        expectedMediaId: expectedTrackId,
+        currentMediaId: (status as any)?.currentMediaId,
+        pausedDurationMs,
+        isOnlineStream,
+      });
+    } catch {
+      return true;
+    }
+  }
+
   public resume(): Promise<void> {
     if (this.isNativePlayerActive) {
-      return NativeExoPlayer.play().then(() => {
+      return NativeExoPlayer.play().then((res) => {
+        if (res?.needsReload || res?.playing === false) {
+          this.isNativePlaying = false;
+          throw new Error('NATIVE_SESSION_NEEDS_RELOAD');
+        }
+        this.lastPausedAtMs = 0;
         this.isNativePlaying = true;
       });
     }
@@ -1904,44 +2060,92 @@ export class AudioEngine {
       this.isBitPerfect = false;
     }
     const isBypass = !!s.isBypassed || this.isBitPerfect;
-    if (isBypass) {
-      this.playbackMode = 'clean';
-      NativeExoPlayer.setEqualizerEnabled({ enabled: false }).catch(() => {});
-      NativeExoPlayer.setBassBoost({ strength: 0.0 }).catch(() => {});
-      NativeExoPlayer.setVirtualizer({ strength: 0.0 }).catch(() => {});
-      NativeExoPlayer.setPreamp({ gainDb: 0.0 }).catch(() => {});
-      NativeExoPlayer.setEqualizerPreset({ preset: 'bypass' }).catch(() => {});
-    } else {
-      this.playbackMode = 'enhanced';
-      NativeExoPlayer.setEqualizerEnabled({ enabled: true }).catch(() => {});
+    const effectiveBands = isBypass ? [0, 0, 0, 0, 0] : this.computeEffectiveNativeBands(s);
+    const bassStrength = isBypass
+      ? 0.0
+      : typeof s.bassBoost === 'number' && s.bassBoost > 0.05
+      ? Math.min(0.45, (s.bassBoost / 12.0) * 0.45)
+      : 0.0;
+    const isImmersive =
+      this.spatialAudioMode === 'dolby_atmos_binaural' ||
+      (!isBypass && !!s.preset && (s.preset.toLowerCase().includes('immersive') || s.preset.toLowerCase().includes('spatial')));
+    // Keep Virtualizer off on regular EQ presets so OEM Virtualizer HAL never attenuates vocals & bass by -3 dB;
+    // activate cleanly whenever user explicitly enables Spatial Sound (even if EQ sliders are OFF).
+    const virtualizerStrength = this.isBitPerfect
+      ? 0.0
+      : this.spatialAudioMode === 'dolby_atmos_binaural'
+      ? 0.65
+      : isBypass
+      ? 0.0
+      : isImmersive
+      ? 0.35
+      : (s.stereoWidth ?? 1.0) >= 1.35
+      ? Math.min(0.45, (s.stereoWidth! - 1.0) * 0.45)
+      : 0.0;
+    // Never apply blind +2.2 dB LoudnessEnhancer gain on mastered music; use calibrated user preamp only
+    const targetPreamp = isBypass ? 0.0 : Math.max(-6.0, Math.min(4.0, s.preampGain || 0));
 
-      // 1. Apply intensity & preset metadata first so authoritative bands below never get overwritten
-      if (s.intensity && typeof (NativeExoPlayer as any).setEqualizerIntensity === 'function') {
-        NativeExoPlayer.setEqualizerIntensity({ intensity: s.intensity }).catch(() => {});
+    const fxSig = `${isBypass ? '0' : '1'}|${this.requestedQualityPreference}|${this.isBitPerfect ? '1' : '0'}|${this.loudnessNormalization ? '1' : '0'}|${s.preset || ''}|${s.intensity || ''}|${effectiveBands.join(',')}|${bassStrength.toFixed(3)}|${virtualizerStrength.toFixed(3)}|${targetPreamp.toFixed(2)}`;
+    if (fxSig === this.lastNativeFxSignature) {
+      return;
+    }
+    this.playbackMode = isBypass ? 'clean' : 'enhanced';
+
+    const dispatchEffects = () => {
+      this.lastNativeFxSignature = fxSig;
+      if (typeof (NativeExoPlayer as any).applyAudioEffects === 'function') {
+        NativeExoPlayer.applyAudioEffects!({
+          enabled: !isBypass,
+          preset: isBypass ? 'bypass' : s.preset || 'Custom Curve',
+          intensity: s.intensity || 'balanced',
+          bands: effectiveBands,
+          bassBoostStrength: bassStrength,
+          virtualizerStrength,
+          preampGainDb: targetPreamp,
+          qualityTier: this.requestedQualityPreference || 'HIGH',
+          bitPerfect: this.isBitPerfect,
+          loudnessNormalization: this.loudnessNormalization && !this.isBitPerfect,
+        }).catch(() => {
+          this.lastNativeFxSignature = '';
+        });
+        return;
       }
-      if (s.preset && !s.preset.toLowerCase().includes('custom')) {
-        NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
-      }
 
-      // 2. Authoritative 5-band hardware Equalizer curve (supports Graphic, Parametric, Intensity & Treble)
-      const effectiveBands = this.computeEffectiveNativeBands(s);
-      NativeExoPlayer.setEqualizerBands({ bands: effectiveBands }).catch(() => {});
-
-      // 3. Hardware BassBoost (0.0 to 0.85 mapped smoothly from 0..12 dB)
-      if (typeof s.bassBoost === 'number') {
-        const bassStrength = s.bassBoost > 0.05 ? Math.min(0.85, s.bassBoost / 12.0) : 0.0;
+      if (isBypass) {
+        NativeExoPlayer.setEqualizerEnabled({ enabled: false }).catch(() => {});
+        NativeExoPlayer.setBassBoost({ strength: 0.0 }).catch(() => {});
+        NativeExoPlayer.setVirtualizer({ strength: 0.0 }).catch(() => {});
+        NativeExoPlayer.setPreamp({ gainDb: 0.0 }).catch(() => {});
+        NativeExoPlayer.setEqualizerPreset({ preset: 'bypass' }).catch(() => {});
+      } else {
+        NativeExoPlayer.setEqualizerEnabled({ enabled: true }).catch(() => {});
+        if (s.intensity && typeof (NativeExoPlayer as any).setEqualizerIntensity === 'function') {
+          NativeExoPlayer.setEqualizerIntensity({ intensity: s.intensity }).catch(() => {});
+        }
+        if (s.preset && !s.preset.toLowerCase().includes('custom')) {
+          NativeExoPlayer.setEqualizerPreset({ preset: s.preset }).catch(() => {});
+        }
+        NativeExoPlayer.setEqualizerBands({ bands: effectiveBands }).catch(() => {});
         NativeExoPlayer.setBassBoost({ strength: bassStrength }).catch(() => {});
+        NativeExoPlayer.setVirtualizer({ strength: virtualizerStrength }).catch(() => {});
+        NativeExoPlayer.setPreamp({ gainDb: targetPreamp }).catch(() => {});
       }
+    };
 
-      // 4. Binaural Virtualizer (capped at 0.45 for clear widening without hollow midrange)
-      const isImmersive = !!s.preset && (s.preset.toLowerCase().includes('immersive') || s.preset.toLowerCase().includes('spatial'));
-      const virtualizerStrength = isImmersive ? 0.35 : ((s.stereoWidth ?? 1.0) > 1.0 ? Math.min(0.45, (s.stereoWidth! - 1.0) * 0.5) : 0.0);
-      NativeExoPlayer.setVirtualizer({ strength: virtualizerStrength }).catch(() => {});
-
-      // 5. Safe Hardware Preamp + Loudness Normalization (-14 LUFS calibrated makeup, 0 to +8 dB)
-      const normGainDb = this.loudnessNormalization && !this.isBitPerfect ? 2.2 : 0.0;
-      const targetPreamp = Math.max(0.0, Math.min(8.0, (s.preampGain || 0) + normGainDb));
-      NativeExoPlayer.setPreamp({ gainDb: targetPreamp }).catch(() => {});
+    if (typeof (NativeExoPlayer as any).applyAudioEffects === 'function' && !isBypass) {
+      if (this.nativeFxSyncTimer) {
+        clearTimeout(this.nativeFxSyncTimer);
+      }
+      this.nativeFxSyncTimer = setTimeout(() => {
+        this.nativeFxSyncTimer = null;
+        dispatchEffects();
+      }, 16);
+    } else {
+      if (this.nativeFxSyncTimer) {
+        clearTimeout(this.nativeFxSyncTimer);
+        this.nativeFxSyncTimer = null;
+      }
+      dispatchEffects();
     }
   }
 
@@ -2075,6 +2279,14 @@ export class AudioEngine {
         this.compressorNode.knee.setTargetAtTime(settings.compressor.knee || 10, now, 0.03);
         const makeup = Math.pow(10, (settings.compressor.makeupGain || 0) / 20);
         this.compressorMakeupGain.gain.setTargetAtTime(makeup, now, 0.03);
+      } else if (this.loudnessNormalization) {
+        // Sound Check broadband loudness leveling without harsh squashing
+        this.compressorNode.threshold.setTargetAtTime(-16, now, 0.03);
+        this.compressorNode.ratio.setTargetAtTime(2.2, now, 0.03);
+        this.compressorNode.attack.setTargetAtTime(0.015, now, 0.03);
+        this.compressorNode.release.setTargetAtTime(0.16, now, 0.03);
+        this.compressorNode.knee.setTargetAtTime(8, now, 0.03);
+        this.compressorMakeupGain.gain.setTargetAtTime(Math.pow(10, 1.0 / 20), now, 0.03);
       } else {
         // Disabled: transparent pass-through
         this.compressorNode.threshold.setTargetAtTime(0, now, 0.03);
@@ -2083,11 +2295,10 @@ export class AudioEngine {
       }
     }
 
-    // Preamp Gain Stage (-12dB to +12dB) + Loudness Normalization (+2.2 dB when active)
+    // Preamp Gain Stage (-6dB to +4dB calibrated without forced boost clipping)
     if (this.inputBusNode) {
-      const basePreampDb = typeof settings.preampGain === 'number' ? Math.max(-12, Math.min(12, settings.preampGain)) : 0;
-      const normBoostDb = this.loudnessNormalization && !this.isBitPerfect ? 2.2 : 0;
-      const preampFactor = Math.pow(10, Math.max(-12, Math.min(12, basePreampDb + normBoostDb)) / 20);
+      const basePreampDb = typeof settings.preampGain === 'number' ? Math.max(-6, Math.min(4, settings.preampGain)) : 0;
+      const preampFactor = Math.pow(10, basePreampDb / 20);
       this.inputBusNode.gain.setTargetAtTime(preampFactor, now, 0.03);
     }
 
@@ -2256,6 +2467,13 @@ export class AudioEngine {
     this.spatialAudioMode = mode;
     console.log(`[AudioEngine] Spatial audio mode set to: ${mode}`);
     this.applySpatialAudioMode();
+    if (this.isExoPlayerSupported && !this.isBitPerfect) {
+      if (this.lastAppliedAudioLabSettings) {
+        this.syncSettingsToNativePlayer();
+      } else if (typeof (NativeExoPlayer as any).setSpatialAudioEnabled === 'function') {
+        NativeExoPlayer.setSpatialAudioEnabled({ enabled: mode === 'dolby_atmos_binaural' }).catch(() => {});
+      }
+    }
   }
 
   public applySpatialAudioMode(): void {

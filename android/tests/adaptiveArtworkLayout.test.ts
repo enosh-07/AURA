@@ -244,17 +244,4 @@ describe('AURA Now Playing - Adaptive Album Artwork Layout System', () => {
       expect(getOptimizedArtworkUrl(undefined) || '').toBe('');
     });
   });
-
-  describe('4. Ambient Mode (Flowing Lyrics & Dynamic Lighting)', () => {
-    it('manages ambient mode open and close state via UIStore', async () => {
-      const { useUIStore } = await import('../src/stores/useUIStore');
-      expect(useUIStore.getState().isAmbientModeOpen).toBe(false);
-
-      useUIStore.getState().setAmbientModeOpen(true);
-      expect(useUIStore.getState().isAmbientModeOpen).toBe(true);
-
-      useUIStore.getState().setAmbientModeOpen(false);
-      expect(useUIStore.getState().isAmbientModeOpen).toBe(false);
-    });
-  });
 });

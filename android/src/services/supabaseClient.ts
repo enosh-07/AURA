@@ -155,10 +155,16 @@ export function getOAuthRedirectUrl(explicitRedirect?: string): string {
   }
 
   if (typeof window !== 'undefined' && !isMobileNative) {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isMobileWebViewLocalhost =
+      window.location?.hostname === 'localhost' && /Android|iPhone|iPad|Mobile|wv\)/i.test(ua);
     if (
       Boolean((window as any).Capacitor?.isNativePlatform?.()) ||
       (window as any).Capacitor?.getPlatform?.() === 'android' ||
-      window.location?.protocol === 'capacitor:'
+      (window as any).Capacitor?.getPlatform?.() === 'ios' ||
+      'Capacitor' in window ||
+      window.location?.protocol === 'capacitor:' ||
+      isMobileWebViewLocalhost
     ) {
       isMobileNative = true;
     }
@@ -226,6 +232,58 @@ export const supabaseAuth = {
 
     if (error) return { user: null, session: null, error };
     return { user: data.user, session: data.session, error: null };
+  },
+
+  /**
+   * Send 6-digit One-Time Passcode (OTP) to the user's email address
+   */
+  async sendEmailOtp(email: string, name?: string): Promise<{ error: Error | null }> {
+    if (!isSupabaseConfigured()) {
+      return { error: new Error('Cloud authentication is not configured yet.') };
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const { error } = await supabase.auth.signInWithOtp({
+      email: cleanEmail,
+      options: {
+        shouldCreateUser: true,
+        data: name?.trim()
+          ? { name: name.trim(), full_name: name.trim() }
+          : undefined,
+      },
+    });
+    return { error };
+  },
+
+  /**
+   * Verify 6-digit Email OTP code directly inside the app (no external localhost redirect)
+   */
+  async verifyEmailOtp(email: string, token: string): Promise<SupabaseAuthResult> {
+    if (!isSupabaseConfigured()) {
+      return { user: null, session: null, error: new Error('Cloud authentication is not configured yet.') };
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanToken = token.trim().replace(/\s+/g, '');
+
+    // Try standard 'email' OTP verification first, fallback to 'signup' / 'magiclink' if needed
+    let res = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanToken,
+      type: 'email',
+    });
+
+    if (res.error && /expired|invalid|token/i.test(res.error.message || '')) {
+      const alt = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: cleanToken,
+        type: 'signup',
+      });
+      if (!alt.error && alt.data?.session) {
+        res = alt;
+      }
+    }
+
+    if (res.error) return { user: null, session: null, error: res.error };
+    return { user: res.data.user, session: res.data.session, error: null };
   },
 
   /**
@@ -583,6 +641,27 @@ export class SupabaseRealtimeService {
 
 export const realtimeService = new SupabaseRealtimeService();
 
+export interface CloudLibrarySnapshot {
+  likedTracks: any[];
+  playlists: any[];
+  updatedAt: number;
+}
+
+function compactTrackForCloud(t: any) {
+  return {
+    id: t.id,
+    title: t.title || 'Unknown Title',
+    artist: t.artist || 'Unknown Artist',
+    album: t.album || '',
+    artwork: t.artwork || t.artworkUrl || '',
+    audioUrl: t.audioUrl || t.streamUrl || '',
+    duration: Number(t.duration) || 180,
+    genre: t.genre || '',
+    language: t.language || '',
+    isOnline: Boolean(t.isOnline ?? !String(t.id || '').startsWith('local-')),
+  };
+}
+
 export const supabaseLikesService = {
   async syncLike(userId: string, trackId: string, liked: boolean): Promise<boolean> {
     if (!isSupabaseConfigured()) return false;
@@ -615,6 +694,48 @@ export const supabaseLikesService = {
       return data.map((r: any) => r.track_id);
     } catch {
       return [];
+    }
+  },
+
+  async syncCloudLibrarySnapshot(likedTracks: any[], playlists: any[]): Promise<boolean> {
+    if (!isSupabaseConfigured()) return false;
+    try {
+      const snapshot: CloudLibrarySnapshot = {
+        likedTracks: (likedTracks || []).slice(0, 120).map(compactTrackForCloud),
+        playlists: (playlists || []).slice(0, 30).map((pl) => ({
+          id: pl.id,
+          title: pl.title,
+          description: pl.description || '',
+          coverUrl: pl.coverUrl || '',
+          trackIds: Array.isArray(pl.trackIds) ? pl.trackIds.slice(0, 100) : [],
+          createdAt: pl.createdAt,
+        })),
+        updatedAt: Date.now(),
+      };
+      const { error } = await supabase.auth.updateUser({
+        data: { aura_cloud_library: snapshot },
+      });
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async getCloudLibrarySnapshot(): Promise<CloudLibrarySnapshot | null> {
+    if (!isSupabaseConfigured()) return null;
+    try {
+      const { data } = await supabase.auth.getUser();
+      const raw = data?.user?.user_metadata?.aura_cloud_library;
+      if (raw && typeof raw === 'object') {
+        return {
+          likedTracks: Array.isArray(raw.likedTracks) ? raw.likedTracks : [],
+          playlists: Array.isArray(raw.playlists) ? raw.playlists : [],
+          updatedAt: Number(raw.updatedAt) || 0,
+        };
+      }
+      return null;
+    } catch {
+      return null;
     }
   },
 };

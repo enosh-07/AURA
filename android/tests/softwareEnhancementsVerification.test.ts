@@ -108,7 +108,7 @@ describe('AURA Software Enhancements: Presentation Layer & Tactile Haptics', () 
       const presentation = getTrackPresentationSnapshot();
       expect(presentation.isLossless).toBe(false);
       expect(presentation.isHiRes).toBe(false);
-      expect(['320k MASTER', 'xHE-AAC']).toContain(presentation.qualityBadgeLabel);
+      expect(['320k AAC', 'xHE-AAC']).toContain(presentation.qualityBadgeLabel);
       expect(presentation.providerLabel).toBe('AURA Online Catalogue');
     });
 

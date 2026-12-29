@@ -4,19 +4,24 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 import android.view.KeyEvent;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.ForwardingPlayer;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
@@ -25,22 +30,38 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.session.LibraryResult;
+import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.MediaStyleNotificationHelper;
+import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 import com.aura.app.widget.AuraWidgetProvider;
+import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * AuraPlaybackService
  *
- * AndroidX Media3 MediaSessionService managing background playback,
+ * AndroidX Media3 MediaLibraryService managing background playback,
  * system media notifications, lock-screen controls, Bluetooth AVRCP hardware buttons,
- * wake locks, and audio focus.
+ * Android Auto browse tree / Google Assistant voice search, wake locks, and audio focus.
  */
-public class AuraPlaybackService extends MediaSessionService {
+public class AuraPlaybackService extends MediaLibraryService {
 
     private static final String TAG = "AuraPlaybackService";
+    private static final String ROOT_ID = "aura_root";
+    private static final String CAT_LIKED_ID = "aura_cat_liked";
+    private static final String CAT_RECENT_ID = "aura_cat_recent";
+    private static final String CAT_PLAYLISTS_ID = "aura_cat_playlists";
+    private static final String PLAYLIST_PREFIX = "aura_playlist_";
     public static final String CHANNEL_ID = "aura_playback_channel";
     public static final int NOTIFICATION_ID = 1001;
     public static final String ACTION_START_FOREGROUND = "com.aura.app.ACTION_START_FOREGROUND";
@@ -51,7 +72,7 @@ public class AuraPlaybackService extends MediaSessionService {
     private static AuraPlaybackService instance;
     private ExoPlayer player;
     private ForwardingPlayer sessionPlayer;
-    private MediaSession mediaSession;
+    private MediaLibrarySession mediaSession;
     private AuraAudioEffectsManager audioEffectsManager;
     private Handler mainHandler;
     private PowerManager.WakeLock wakeLock;
@@ -295,10 +316,11 @@ public class AuraPlaybackService extends MediaSessionService {
             Log.w(TAG, "Power/Wifi lock setup fallback: " + e.getMessage());
         }
 
-        // 1. Configure audio attributes with automatic audio focus handling
+        // 1. Configure audio attributes with automatic audio focus handling & Android Spatializer auto behavior
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .setUsage(C.USAGE_MEDIA)
+                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                 .build();
 
         // 2. Configure resilient buffering strategy (15s min, 60s max, 1.5s start buffer)
@@ -321,9 +343,8 @@ public class AuraPlaybackService extends MediaSessionService {
 
         DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpDataSourceFactory);
 
-        // 2c. Configure high-precision 32-bit float audio renderer to eliminate 16-bit integer quantization noise
+        // 2c. Standard Media3 renderers (avoid experimental float PCM output so hardware AudioEffects & vendor HALs remain clip-free)
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
-                .setEnableAudioFloatOutput(true)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF);
 
         // 3. Build native ExoPlayer instance with network wake lock for background playback
@@ -414,11 +435,11 @@ public class AuraPlaybackService extends MediaSessionService {
             }
         };
 
-        // 7. MediaSession Callback for Lock-Screen commands + Bluetooth AVRCP hardware button events
-        MediaSession.Callback callback = new MediaSession.Callback() {
+        // 7. MediaLibrarySession Callback for Android Auto Browse Tree, Voice Search & Bluetooth AVRCP
+        MediaLibrarySession.Callback callback = new MediaLibrarySession.Callback() {
             @Override
             public MediaSession.ConnectionResult onConnect(MediaSession session, MediaSession.ControllerInfo controller) {
-                MediaSession.ConnectionResult defaultResult = MediaSession.Callback.super.onConnect(session, controller);
+                MediaSession.ConnectionResult defaultResult = MediaLibrarySession.Callback.super.onConnect(session, controller);
                 Player.Commands customCommands = defaultResult.availablePlayerCommands.buildUpon()
                         .add(Player.COMMAND_SEEK_TO_NEXT)
                         .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -427,6 +448,7 @@ public class AuraPlaybackService extends MediaSessionService {
                         .add(Player.COMMAND_PLAY_PAUSE)
                         .add(Player.COMMAND_PREPARE)
                         .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                        .add(Player.COMMAND_SET_MEDIA_ITEM)
                         .build();
                 return MediaSession.ConnectionResult.accept(defaultResult.availableSessionCommands, customCommands);
             }
@@ -440,7 +462,7 @@ public class AuraPlaybackService extends MediaSessionService {
                     mainHandler.post(AuraPlaybackService.this::handleSkipPrevious);
                     return SessionResult.RESULT_SUCCESS;
                 }
-                return MediaSession.Callback.super.onPlayerCommandRequest(session, controller, playerCommand);
+                return MediaLibrarySession.Callback.super.onPlayerCommandRequest(session, controller, playerCommand);
             }
 
             @Override
@@ -480,13 +502,102 @@ public class AuraPlaybackService extends MediaSessionService {
                         }
                     }
                 }
-                return MediaSession.Callback.super.onMediaButtonEvent(session, controllerInfo, mediaButtonEvent);
+                return MediaLibrarySession.Callback.super.onMediaButtonEvent(session, controllerInfo, mediaButtonEvent);
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
+                    @NonNull MediaLibrarySession session,
+                    @NonNull MediaSession.ControllerInfo browser,
+                    @Nullable LibraryParams params
+            ) {
+                MediaItem root = buildBrowsableFolderItem(ROOT_ID, "AURA Music", "Lossless & Hi-Fi Library", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
+                return Futures.immediateFuture(LibraryResult.ofItem(root, params));
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(
+                    @NonNull MediaLibrarySession session,
+                    @NonNull MediaSession.ControllerInfo browser,
+                    @NonNull String parentId,
+                    int page,
+                    int pageSize,
+                    @Nullable LibraryParams params
+            ) {
+                List<MediaItem> children = resolveBrowseChildren(parentId);
+                return Futures.immediateFuture(LibraryResult.ofItemList(paginateItems(children, page, pageSize), params));
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<LibraryResult<MediaItem>> onGetItem(
+                    @NonNull MediaLibrarySession session,
+                    @NonNull MediaSession.ControllerInfo browser,
+                    @NonNull String mediaId
+            ) {
+                MediaItem item = resolveSingleBrowseItem(mediaId);
+                if (item != null) {
+                    return Futures.immediateFuture(LibraryResult.ofItem(item, null));
+                }
+                return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE));
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<LibraryResult<Void>> onSearch(
+                    @NonNull MediaLibrarySession session,
+                    @NonNull MediaSession.ControllerInfo browser,
+                    @NonNull String query,
+                    @Nullable LibraryParams params
+            ) {
+                int count = searchLocalLibrary(query).size();
+                session.notifySearchResultChanged(browser, query, count, params);
+                return Futures.immediateFuture(LibraryResult.ofVoid());
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetSearchResult(
+                    @NonNull MediaLibrarySession session,
+                    @NonNull MediaSession.ControllerInfo browser,
+                    @NonNull String query,
+                    int page,
+                    int pageSize,
+                    @Nullable LibraryParams params
+            ) {
+                List<MediaItem> matches = searchLocalLibrary(query);
+                return Futures.immediateFuture(LibraryResult.ofItemList(paginateItems(matches, page, pageSize), params));
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<List<MediaItem>> onAddMediaItems(
+                    @NonNull MediaSession session,
+                    @NonNull MediaSession.ControllerInfo controller,
+                    @NonNull List<MediaItem> mediaItems
+            ) {
+                return Futures.immediateFuture(resolvePlayableMediaItems(mediaItems));
+            }
+
+            @NonNull
+            @Override
+            public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
+                    @NonNull MediaSession session,
+                    @NonNull MediaSession.ControllerInfo controller,
+                    @NonNull List<MediaItem> mediaItems,
+                    int startIndex,
+                    long startPositionMs
+            ) {
+                List<MediaItem> resolved = resolvePlayableMediaItems(mediaItems);
+                int safeIndex = resolved.isEmpty() ? 0 : Math.max(0, Math.min(startIndex, resolved.size() - 1));
+                return Futures.immediateFuture(new MediaSession.MediaItemsWithStartPosition(resolved, safeIndex, Math.max(0L, startPositionMs)));
             }
         };
 
-        mediaSession = new MediaSession.Builder(this, sessionPlayer)
+        mediaSession = new MediaLibrarySession.Builder(this, sessionPlayer, callback)
                 .setSessionActivity(pendingIntent)
-                .setCallback(callback)
                 .build();
 
         // 8. Connect listener to bridge events to AuraExoPlayerPlugin & keep foreground alive across songs
@@ -602,8 +713,242 @@ public class AuraPlaybackService extends MediaSessionService {
 
     @Nullable
     @Override
-    public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    public MediaLibrarySession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
+    }
+
+    private String resolveActiveUserId() {
+        try {
+            JSONObject user = AuraDatabaseHelper.getInstance(this).getActiveUser();
+            if (user != null) {
+                String uid = user.optString("id", "");
+                if (!uid.isEmpty()) return uid;
+            }
+        } catch (Exception ignored) {}
+        return "guest-user-aura";
+    }
+
+    private MediaItem buildBrowsableFolderItem(String mediaId, String title, String subtitle, int mediaType) {
+        MediaMetadata metadata = new MediaMetadata.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setIsBrowsable(true)
+                .setIsPlayable(false)
+                .setMediaType(mediaType)
+                .build();
+        return new MediaItem.Builder()
+                .setMediaId(mediaId)
+                .setMediaMetadata(metadata)
+                .build();
+    }
+
+    private MediaItem trackJsonToMediaItem(JSONObject track) {
+        String id = track.optString("id", "");
+        String title = track.optString("title", "Unknown Track");
+        String artist = track.optString("artist", "Unknown Artist");
+        String album = track.optString("album", "AURA");
+        String artwork = track.optString("artworkUrl", track.optString("artwork", ""));
+
+        MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
+        if (!artwork.isEmpty() && (artwork.startsWith("http://") || artwork.startsWith("https://"))) {
+            metaBuilder.setArtworkUri(Uri.parse(artwork));
+        }
+
+        return new MediaItem.Builder()
+                .setMediaId(id)
+                .setMediaMetadata(metaBuilder.build())
+                .build();
+    }
+
+    private List<MediaItem> trackJsonArrayToMediaItems(JSONArray arr) {
+        List<MediaItem> items = new ArrayList<>();
+        if (arr == null) return items;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject t = arr.optJSONObject(i);
+            if (t != null && !t.optString("id", "").isEmpty()) {
+                items.add(trackJsonToMediaItem(t));
+            }
+        }
+        return items;
+    }
+
+    private ImmutableList<MediaItem> paginateItems(List<MediaItem> all, int page, int pageSize) {
+        if (all.isEmpty()) return ImmutableList.of();
+        int safeSize = pageSize > 0 ? pageSize : 50;
+        int from = Math.max(0, page * safeSize);
+        if (from >= all.size()) return ImmutableList.of();
+        int to = Math.min(all.size(), from + safeSize);
+        return ImmutableList.copyOf(all.subList(from, to));
+    }
+
+    private List<MediaItem> resolveBrowseChildren(String parentId) {
+        AuraDatabaseHelper db = AuraDatabaseHelper.getInstance(this);
+        String userId = resolveActiveUserId();
+        if (ROOT_ID.equals(parentId)) {
+            List<MediaItem> cats = new ArrayList<>();
+            cats.add(buildBrowsableFolderItem(CAT_LIKED_ID, "Liked Songs", "Your synchronized favorites", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
+            cats.add(buildBrowsableFolderItem(CAT_RECENT_ID, "Recently Played", "Jump back in", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
+            cats.add(buildBrowsableFolderItem(CAT_PLAYLISTS_ID, "Playlists", "Your custom collections", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
+            return cats;
+        }
+        if (CAT_LIKED_ID.equals(parentId)) {
+            return trackJsonArrayToMediaItems(db.getLikedTracks(userId));
+        }
+        if (CAT_RECENT_ID.equals(parentId)) {
+            return trackJsonArrayToMediaItems(db.getRecentlyPlayed(userId, 30));
+        }
+        if (CAT_PLAYLISTS_ID.equals(parentId)) {
+            JSONArray playlists = db.getAllPlaylists();
+            List<MediaItem> folderItems = new ArrayList<>();
+            for (int i = 0; i < playlists.length(); i++) {
+                JSONObject p = playlists.optJSONObject(i);
+                if (p != null) {
+                    String pid = p.optString("id", "");
+                    String ptitle = p.optString("title", "Playlist");
+                    JSONArray pTracks = p.optJSONArray("tracks");
+                    int count = pTracks != null ? pTracks.length() : 0;
+                    folderItems.add(buildBrowsableFolderItem(
+                            PLAYLIST_PREFIX + pid,
+                            ptitle,
+                            count + (count == 1 ? " track" : " tracks"),
+                            MediaMetadata.MEDIA_TYPE_PLAYLIST
+                    ));
+                }
+            }
+            return folderItems;
+        }
+        if (parentId != null && parentId.startsWith(PLAYLIST_PREFIX)) {
+            String targetPid = parentId.substring(PLAYLIST_PREFIX.length());
+            JSONArray playlists = db.getAllPlaylists();
+            for (int i = 0; i < playlists.length(); i++) {
+                JSONObject p = playlists.optJSONObject(i);
+                if (p != null && targetPid.equals(p.optString("id", ""))) {
+                    return trackJsonArrayToMediaItems(p.optJSONArray("tracks"));
+                }
+            }
+        }
+        return new ArrayList<>();
+    }
+
+    @Nullable
+    private MediaItem resolveSingleBrowseItem(String mediaId) {
+        if (ROOT_ID.equals(mediaId)) {
+            return buildBrowsableFolderItem(ROOT_ID, "AURA Music", "Lossless & Hi-Fi Library", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
+        }
+        if (CAT_LIKED_ID.equals(mediaId)) {
+            return buildBrowsableFolderItem(CAT_LIKED_ID, "Liked Songs", "Your synchronized favorites", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS);
+        }
+        if (CAT_RECENT_ID.equals(mediaId)) {
+            return buildBrowsableFolderItem(CAT_RECENT_ID, "Recently Played", "Jump back in", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS);
+        }
+        if (CAT_PLAYLISTS_ID.equals(mediaId)) {
+            return buildBrowsableFolderItem(CAT_PLAYLISTS_ID, "Playlists", "Your custom collections", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS);
+        }
+        JSONObject track = AuraDatabaseHelper.getInstance(this).getTrackById(mediaId);
+        return track != null ? trackJsonToMediaItem(track) : null;
+    }
+
+    private List<MediaItem> searchLocalLibrary(String query) {
+        if (query == null || query.trim().isEmpty()) {
+            return trackJsonArrayToMediaItems(AuraDatabaseHelper.getInstance(this).getLikedTracks(resolveActiveUserId()));
+        }
+        JSONObject res = AuraDatabaseHelper.getInstance(this).searchAll(query.trim());
+        JSONArray tracks = res.optJSONArray("tracks");
+        List<MediaItem> matches = trackJsonArrayToMediaItems(tracks);
+        if (matches.isEmpty()) {
+            // Also check liked tracks by substring when search index has partial/variant text
+            JSONArray liked = AuraDatabaseHelper.getInstance(this).getLikedTracks(resolveActiveUserId());
+            String lower = query.trim().toLowerCase();
+            for (int i = 0; i < liked.length(); i++) {
+                JSONObject t = liked.optJSONObject(i);
+                if (t == null) continue;
+                String title = t.optString("title", "").toLowerCase();
+                String artist = t.optString("artist", "").toLowerCase();
+                if (title.contains(lower) || artist.contains(lower)) {
+                    matches.add(trackJsonToMediaItem(t));
+                }
+            }
+        }
+        return matches;
+    }
+
+    private String resolveStreamUriForTrackId(String trackId) {
+        if (trackId == null || trackId.trim().isEmpty()) return null;
+        AuraDatabaseHelper db = AuraDatabaseHelper.getInstance(this);
+        String userId = resolveActiveUserId();
+
+        // 1. Prefer offline downloaded file when available
+        try {
+            JSONArray downloads = db.getDownloads(userId);
+            for (int i = 0; i < downloads.length(); i++) {
+                JSONObject d = downloads.optJSONObject(i);
+                if (d != null && trackId.equals(d.optString("trackId", ""))) {
+                    String localPath = d.optString("localPath", "");
+                    if (!localPath.isEmpty() && !localPath.startsWith("idb:")) {
+                        return localPath.startsWith("file://") ? localPath : "file://" + localPath;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // 2. Ensure local embedded streaming loopback server is alive for headless Android Auto playback
+        AuraEmbeddedServer srv = AuraBackendPlugin.getServer();
+        if (srv == null || !srv.isRunning()) {
+            try {
+                srv = new AuraEmbeddedServer(getApplicationContext());
+                if (srv.start()) {
+                    AuraBackendPlugin.setServer(srv);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Lazy embedded server start failed: " + e.getMessage());
+            }
+        }
+        String baseUrl = (srv != null && srv.isRunning()) ? srv.getApiBaseUrl() : "http://127.0.0.1:4000";
+        if (trackId.startsWith("saavn_") || trackId.startsWith("itunes_") || trackId.startsWith("audius_") || trackId.startsWith("jamendo_")) {
+            return baseUrl + "/api/v1/tracks/online/" + trackId + "/stream";
+        }
+        return baseUrl + "/api/v1/tracks/" + trackId + "/stream";
+    }
+
+    private List<MediaItem> resolvePlayableMediaItems(List<MediaItem> mediaItems) {
+        List<MediaItem> resolved = new ArrayList<>();
+        AuraDatabaseHelper db = AuraDatabaseHelper.getInstance(this);
+
+        for (MediaItem item : mediaItems) {
+            // Voice command with searchQuery ("Hey Google, play...")
+            if ((item.mediaId == null || item.mediaId.isEmpty()) && item.requestMetadata != null && item.requestMetadata.searchQuery != null) {
+                List<MediaItem> found = searchLocalLibrary(item.requestMetadata.searchQuery);
+                for (MediaItem f : found) {
+                    String uriStr = resolveStreamUriForTrackId(f.mediaId);
+                    if (uriStr != null) {
+                        resolved.add(f.buildUpon().setUri(Uri.parse(uriStr)).build());
+                    }
+                }
+                continue;
+            }
+
+            if (item.localConfiguration != null && item.localConfiguration.uri != null) {
+                resolved.add(item);
+                continue;
+            }
+
+            String id = item.mediaId;
+            if (id != null && !id.isEmpty()) {
+                JSONObject track = db.getTrackById(id);
+                MediaItem base = track != null ? trackJsonToMediaItem(track) : item;
+                String uriStr = resolveStreamUriForTrackId(id);
+                if (uriStr != null) {
+                    resolved.add(base.buildUpon().setUri(Uri.parse(uriStr)).build());
+                }
+            }
+        }
+        return resolved;
     }
 
     @Override
@@ -618,16 +963,28 @@ public class AuraPlaybackService extends MediaSessionService {
         Log.i(TAG, "Destroying AuraPlaybackService");
         releasePlaybackLocks();
         if (audioEffectsManager != null) {
-            audioEffectsManager.release();
+            try {
+                audioEffectsManager.release();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error releasing audio effects manager: " + t.getMessage());
+            }
             audioEffectsManager = null;
         }
         if (player != null) {
-            player.stop();
-            player.release();
+            try {
+                player.stop();
+                player.release();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error releasing ExoPlayer: " + t.getMessage());
+            }
             player = null;
         }
         if (mediaSession != null) {
-            mediaSession.release();
+            try {
+                mediaSession.release();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error releasing MediaSession: " + t.getMessage());
+            }
             mediaSession = null;
         }
         sessionPlayer = null;

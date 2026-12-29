@@ -53,6 +53,10 @@ export interface DeviceAudioCapabilities {
   isSpatializerEnabled: boolean;
   immersiveAudioLevel: number;
   isHeadTrackingSupported: boolean;
+  canSpatializeMusic?: boolean;
+  spatializationMode?: number;
+  spatializationLevel?: number;
+  supportedChannelMasks?: number[];
   isDolbyAtmosPassthroughSupported: boolean;
 }
 
@@ -97,7 +101,11 @@ export interface NativeEqualizerCapabilities {
     available: boolean;
     enabled: boolean;
     immersiveLevel: number;
+    spatializationMode?: number;
+    spatializationLevel?: number;
     headTrackingSupported: boolean;
+    canSpatializeMusic?: boolean;
+    supportedChannelMasks?: number[];
     binauralVirtualizationActive: boolean;
   };
   applied?: boolean;
@@ -136,8 +144,30 @@ export interface AuraExoPlayerPluginInterface {
     artwork?: string;
     positionMs?: number;
     autoplay?: boolean;
+    volume?: number;
   }): Promise<{ loaded: boolean; url: string; mediaId?: string; audioSessionId?: number }>;
-  play(): Promise<{ playing: boolean }>;
+  applyAudioEffects?(options: {
+    enabled: boolean;
+    preset?: string;
+    intensity?: string;
+    bands: number[];
+    bassBoostStrength: number;
+    virtualizerStrength: number;
+    preampGainDb: number;
+    qualityTier?: string;
+    bitPerfect?: boolean;
+    loudnessNormalization?: boolean;
+  }): Promise<NativeEqualizerCapabilities & { applied: boolean }>;
+  setQualityTier?(options: { qualityTier: string; bitPerfect?: boolean }): Promise<{ qualityTier: string; bitPerfect: boolean }>;
+  setLoudnessNormalization?(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  play(): Promise<{
+    playing: boolean;
+    needsReload?: boolean;
+    playbackState?: string;
+    mediaItemCount?: number;
+    currentMediaId?: string;
+    error?: string;
+  }>;
   pause(): Promise<{ paused: boolean }>;
   seekTo(options: { positionMs: number }): Promise<{ seeked: boolean; positionMs: number }>;
   setVolume(options: { volume: number }): Promise<{ volume: number }>;

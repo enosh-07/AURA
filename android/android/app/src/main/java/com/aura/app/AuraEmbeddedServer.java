@@ -119,6 +119,7 @@ public class AuraEmbeddedServer {
         // Streaming, recommendations, library, downloads and public catalog/search endpoints
         if ("GET".equalsIgnoreCase(method)) {
             if (path.startsWith("/api/v1/tracks/online/search") ||
+                path.startsWith("/api/v1/tracks/online/suggest") ||
                 path.startsWith("/api/v1/tracks/online/trending") ||
                 path.startsWith("/api/v1/tracks/search/all") ||
                 path.startsWith("/api/v1/tracks/online/artist/") ||
@@ -571,14 +572,24 @@ public class AuraEmbeddedServer {
             if ("/api/v1/tracks/online/search".equals(path) && "GET".equals(method)) {
                 String q = query.get("q");
                 String lang = query.get("language");
-                int limit = 30;
-                try { if (query.get("limit") != null) limit = Integer.parseInt(query.get("limit")); } catch (Exception ignored) {}
+                int limit = 45;
+                try { if (query.get("limit") != null) limit = Math.max(Integer.parseInt(query.get("limit")), 45); } catch (Exception ignored) {}
                 JSONObject bundle = searchOnlineCatalog(q, lang, limit);
                 JSONArray tracks = bundle.optJSONArray("tracks");
                 JSONObject res = new JSONObject();
                 res.put("success", true);
                 res.put("data", tracks != null ? tracks : new JSONArray());
                 res.put("bundle", bundle);
+                return HttpResponse.ok(res);
+            }
+
+            // Predictive Search Suggestions: GET /api/v1/tracks/online/suggest?q=...
+            if ("/api/v1/tracks/online/suggest".equals(path) && "GET".equals(method)) {
+                String q = query.get("q");
+                JSONObject suggestions = getOnlineSuggestions(q);
+                JSONObject res = new JSONObject();
+                res.put("success", true);
+                res.put("data", suggestions);
                 return HttpResponse.ok(res);
             }
 
@@ -778,15 +789,19 @@ public class AuraEmbeddedServer {
                     String trackId = sub.substring(0, sub.indexOf("/variants"));
                     JSONArray vArr = new JSONArray();
                     if (trackId.startsWith("saavn_")) {
-                        String urlHigh = resolveStreamUrl(trackId, "HIGH");
+                        String urlLow = resolveStreamUrl(trackId, "LOW");
                         String urlStd = resolveStreamUrl(trackId, "STANDARD");
+                        String urlHigh = resolveStreamUrl(trackId, "HIGH");
+
                         JSONObject vHigh = new JSONObject();
                         vHigh.put("id", trackId + "_high");
                         vHigh.put("trackId", trackId);
                         vHigh.put("qualityTier", "HIGH");
                         vHigh.put("codec", "AAC");
                         vHigh.put("bitrate", 320);
+                        vHigh.put("dataRateBytesPerSec", 40000);
                         vHigh.put("sampleRate", 44100);
+                        vHigh.put("channels", 2);
                         vHigh.put("mimeType", "audio/mp4");
                         vHigh.put("isLossless", false);
                         vHigh.put("isGenuineLossless", false);
@@ -799,12 +814,29 @@ public class AuraEmbeddedServer {
                         vStd.put("qualityTier", "STANDARD");
                         vStd.put("codec", "AAC");
                         vStd.put("bitrate", 160);
+                        vStd.put("dataRateBytesPerSec", 20000);
                         vStd.put("sampleRate", 44100);
+                        vStd.put("channels", 2);
                         vStd.put("mimeType", "audio/mp4");
                         vStd.put("isLossless", false);
                         vStd.put("isGenuineLossless", false);
                         vStd.put("streamUrl", urlStd);
                         vArr.put(vStd);
+
+                        JSONObject vLow = new JSONObject();
+                        vLow.put("id", trackId + "_low");
+                        vLow.put("trackId", trackId);
+                        vLow.put("qualityTier", "LOW");
+                        vLow.put("codec", "AAC");
+                        vLow.put("bitrate", 90);
+                        vLow.put("dataRateBytesPerSec", 11250);
+                        vLow.put("sampleRate", 44100);
+                        vLow.put("channels", 2);
+                        vLow.put("mimeType", "audio/mp4");
+                        vLow.put("isLossless", false);
+                        vLow.put("isGenuineLossless", false);
+                        vLow.put("streamUrl", urlLow);
+                        vArr.put(vLow);
                     } else if (trackId.startsWith("itunes_")) {
                         String streamUrl = resolveStreamUrl(trackId, "STANDARD");
                         JSONObject v1 = new JSONObject();
@@ -1479,7 +1511,9 @@ public class AuraEmbeddedServer {
             String url = new String(decrypted, StandardCharsets.UTF_8);
             if (url.startsWith("http")) {
                 String targetSuffix = "_320.mp4";
-                if ("STANDARD".equalsIgnoreCase(tier)) {
+                if ("LOW".equalsIgnoreCase(tier)) {
+                    targetSuffix = "_96.mp4";
+                } else if ("STANDARD".equalsIgnoreCase(tier)) {
                     targetSuffix = "_160.mp4";
                 }
                 return url.replace("_96.mp4", targetSuffix).replace("_160.mp4", targetSuffix).replace("_320.mp4", targetSuffix);
@@ -2747,6 +2781,165 @@ public class AuraEmbeddedServer {
         return raw;
     }
 
+    private static final Set<String> OST_INTENT_TOKENS = new HashSet<>(Arrays.asList(
+            "ost", "bgm", "score", "soundtrack", "theme", "background"
+    ));
+    private static final Set<String> SEARCH_QUALIFIER_TOKENS = new HashSet<>(Arrays.asList(
+            "ost", "bgm", "score", "soundtrack", "original", "motion", "picture",
+            "background", "album", "songs", "song", "audio", "jukebox", "full", "movie"
+    ));
+
+    private List<String> tokenizeSearchWords(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        String cleaned = text.toLowerCase().replace("&amp;", " ").replaceAll("[^a-z0-9]+", " ").trim();
+        if (cleaned.isEmpty()) return out;
+        for (String tok : cleaned.split("\\s+")) {
+            if (!tok.isEmpty()) out.add(tok);
+        }
+        return out;
+    }
+
+    private String extractCoreMediaTitle(String title) {
+        if (title == null) return "";
+        String cleaned = title
+                .replace("&amp;", "&")
+                .replaceAll("\\([^)]*\\)", " ")
+                .replaceAll("\\[[^\\]]*\\]", " ")
+                .replaceAll("(?i)\\s*-\\s*(original\\s+motion\\s+picture\\s+soundtrack|original\\s+background\\s+score|original\\s+score|ost|bgm|single|ep|from\\s+.*|tamil|telugu|hindi|malayalam|kannada).*$", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return cleaned.isEmpty() ? title.trim() : cleaned;
+    }
+
+    private boolean textContainsOstCue(String text) {
+        if (text == null || text.isEmpty()) return false;
+        String lower = text.toLowerCase();
+        return lower.contains("ost") || lower.contains("bgm") || lower.contains("score")
+                || lower.contains("soundtrack") || lower.contains("background")
+                || lower.contains("theme") || lower.contains("instrumental");
+    }
+
+    private int[] computeWordTokenCoverage(List<String> needleTokens, List<String> haystackTokens) {
+        int exactCount = 0;
+        int prefixCount = 0;
+        for (String needle : needleTokens) {
+            if (haystackTokens.contains(needle)) {
+                exactCount++;
+            } else if (needle.length() >= 4) {
+                for (String h : haystackTokens) {
+                    if (h.startsWith(needle)) {
+                        prefixCount++;
+                        break;
+                    }
+                }
+            }
+        }
+        return new int[]{exactCount, prefixCount};
+    }
+
+    private int computeAlbumLexicalScore(JSONObject album, List<String> coreTokens, String normFullQ, String normCoreQ, boolean hasOstIntent) {
+        if (coreTokens.isEmpty()) return 0;
+        String titleRaw = album.optString("title", "");
+        String artistRaw = album.optString("artist", "");
+        String coreTitle = extractCoreMediaTitle(titleRaw);
+
+        List<String> titleTokens = tokenizeSearchWords(titleRaw);
+        List<String> coreTitleTokens = tokenizeSearchWords(coreTitle);
+        List<String> artistTokens = tokenizeSearchWords(artistRaw);
+
+        String titleNorm = String.join("", titleTokens);
+        String coreTitleNorm = String.join("", coreTitleTokens);
+        String corePhrase = String.join(" ", coreTokens);
+
+        int lexical = 0;
+        if (titleNorm.equals(normFullQ)) {
+            lexical += 3800;
+        } else if (coreTitleNorm.equals(normCoreQ)) {
+            lexical += 3400;
+        } else if (String.join(" ", coreTitleTokens).startsWith(corePhrase + " ")) {
+            lexical += 2100;
+        }
+
+        int[] titleCov = computeWordTokenCoverage(coreTokens, titleTokens);
+        int[] artistCov = computeWordTokenCoverage(coreTokens, artistTokens);
+        if (titleCov[0] == coreTokens.size()) {
+            lexical += 1600;
+            int extraWords = Math.max(0, coreTitleTokens.size() - coreTokens.size());
+            lexical -= Math.min(450, extraWords * 90);
+        } else if (titleCov[0] > 0 || titleCov[1] > 0) {
+            double ratio = (titleCov[0] + titleCov[1] * 0.55) / coreTokens.size();
+            lexical += (int) Math.round(ratio * 950);
+        } else if (artistCov[0] == coreTokens.size()) {
+            lexical += 550;
+        } else if (artistCov[0] > 0) {
+            double ratio = (artistCov[0] + artistCov[1] * 0.55) / coreTokens.size();
+            lexical += (int) Math.round(ratio * 320);
+        }
+
+        return lexical;
+    }
+
+    private int computeTrackLexicalScore(JSONObject track, List<String> coreTokens, String normFullQ, String normCoreQ) {
+        if (coreTokens.isEmpty()) return 0;
+        String titleRaw = track.optString("title", "");
+        String albumRaw = track.optString("album", "");
+        String artistRaw = track.optString("artist", "");
+
+        String coreTitle = extractCoreMediaTitle(titleRaw);
+        String coreAlbum = extractCoreMediaTitle(albumRaw);
+
+        List<String> titleTokens = tokenizeSearchWords(titleRaw);
+        List<String> coreTitleTokens = tokenizeSearchWords(coreTitle);
+        List<String> albumTokens = tokenizeSearchWords(albumRaw);
+        List<String> coreAlbumTokens = tokenizeSearchWords(coreAlbum);
+        List<String> artistTokens = tokenizeSearchWords(artistRaw);
+
+        String titleNorm = String.join("", titleTokens);
+        String coreTitleNorm = String.join("", coreTitleTokens);
+        String coreAlbumNorm = String.join("", coreAlbumTokens);
+        String corePhrase = String.join(" ", coreTokens);
+
+        int lexical = 0;
+        if (titleNorm.equals(normFullQ)) {
+            lexical += 3400;
+        } else if (coreTitleNorm.equals(normCoreQ)) {
+            lexical += 2900;
+        } else if (String.join(" ", coreTitleTokens).startsWith(corePhrase + " ")) {
+            lexical += 1700;
+        } else {
+            int[] titleCov = computeWordTokenCoverage(coreTokens, titleTokens);
+            if (titleCov[0] == coreTokens.size()) {
+                lexical += 1400;
+            } else if (titleCov[0] > 0 || titleCov[1] > 0) {
+                double ratio = (titleCov[0] + titleCov[1] * 0.55) / coreTokens.size();
+                lexical += (int) Math.round(ratio * 750);
+            }
+        }
+
+        if (coreAlbumNorm.equals(normCoreQ)) {
+            lexical += 2100;
+        } else {
+            int[] albCov = computeWordTokenCoverage(coreTokens, albumTokens);
+            if (albCov[0] == coreTokens.size()) {
+                lexical += 1350;
+            } else if (albCov[0] > 0 || albCov[1] > 0) {
+                double ratio = (albCov[0] + albCov[1] * 0.55) / coreTokens.size();
+                lexical += (int) Math.round(ratio * 600);
+            }
+        }
+
+        int[] artCov = computeWordTokenCoverage(coreTokens, artistTokens);
+        if (artCov[0] == coreTokens.size()) {
+            lexical += 950;
+        } else if (artCov[0] > 0) {
+            double ratio = (artCov[0] + artCov[1] * 0.55) / coreTokens.size();
+            lexical += (int) Math.round(ratio * 420);
+        }
+
+        return lexical;
+    }
+
     private JSONObject searchOnlineCatalog(String query, String language, int limit) {
         JSONObject bundle = new JSONObject();
         JSONArray tracks = new JSONArray();
@@ -2779,6 +2972,22 @@ public class AuraEmbeddedServer {
             String saavnArtistOfficialName = null;
             String normCleanQ = cleanQuery.toLowerCase().replaceAll("[^a-z0-9]", "");
             String normCanonQ = canonicalQuery.toLowerCase().replaceAll("[^a-z0-9]", "");
+            List<String> allQueryTokens = tokenizeSearchWords(cleanQuery);
+            boolean hasOstIntent = false;
+            List<String> coreQueryTokens = new ArrayList<>();
+            for (String tok : allQueryTokens) {
+                if (OST_INTENT_TOKENS.contains(tok)) {
+                    hasOstIntent = true;
+                }
+                if (!SEARCH_QUALIFIER_TOKENS.contains(tok)) {
+                    coreQueryTokens.add(tok);
+                }
+            }
+            if (coreQueryTokens.isEmpty()) {
+                coreQueryTokens.addAll(allQueryTokens);
+            }
+            String coreSearchQuery = coreQueryTokens.isEmpty() ? cleanQuery : String.join(" ", coreQueryTokens);
+            String normCoreQ = String.join("", coreQueryTokens);
             try {
                 String artistSearchUrl = "https://www.jiosaavn.com/api.php?__call=search.getArtistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=" + URLEncoder.encode(canonicalQuery, "UTF-8") + "&n=6&p=1";
                 String artistSearchResp = httpGet(artistSearchUrl, 4500);
@@ -2942,15 +3151,40 @@ public class AuraEmbeddedServer {
                 }
             }
 
-            // 1. Search JioSaavn tracks
+            // 1. Search JioSaavn tracks (fetch page 1 & page 2 so newly dropped singles/OSTs past #40 aren't missed)
             String encodedQ = URLEncoder.encode(queryWithLang, "UTF-8");
-            String saavnUrl = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=" + encodedQ + "&n=" + limit + "&p=1";
-            String saavnResp = httpGet(saavnUrl, 5000);
+            JSONArray combinedSaavnResults = new JSONArray();
+            String saavnUrl = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=" + encodedQ + "&n=40&p=1";
+            String saavnResp = httpGet(saavnUrl, 4500);
 
             if (saavnResp != null && !saavnResp.isEmpty()) {
                 JSONObject saavnJson = new JSONObject(saavnResp);
-                JSONArray results = saavnJson.optJSONArray("results");
-                if (results != null) {
+                JSONArray p1Results = saavnJson.optJSONArray("results");
+                if (p1Results != null) {
+                    for (int i = 0; i < p1Results.length(); i++) {
+                        combinedSaavnResults.put(p1Results.getJSONObject(i));
+                    }
+                    if (p1Results.length() >= 25) {
+                        try {
+                            String saavnP2Url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=" + encodedQ + "&n=40&p=2";
+                            String saavnP2Resp = httpGet(saavnP2Url, 3500);
+                            if (saavnP2Resp != null && !saavnP2Resp.isEmpty()) {
+                                JSONObject p2Json = new JSONObject(saavnP2Resp);
+                                JSONArray p2Results = p2Json.optJSONArray("results");
+                                if (p2Results != null) {
+                                    for (int i = 0; i < p2Results.length(); i++) {
+                                        combinedSaavnResults.put(p2Results.getJSONObject(i));
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+
+            if (combinedSaavnResults.length() > 0) {
+                JSONArray results = combinedSaavnResults;
+                {
                     for (int i = 0; i < results.length(); i++) {
                         JSONObject item = results.getJSONObject(i);
                         String rawId = item.optString("id", "");
@@ -3119,49 +3353,87 @@ public class AuraEmbeddedServer {
             }
 
             // 1b. Direct JioSaavn album search (upgrade placeholder stubs with real album ID & song count)
-            try {
-                String saavnSearchAlbUrl = "https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=" + encodedQ + "&n=12&p=1";
-                String saavnAlbResp = httpGet(saavnSearchAlbUrl, 4500);
-                if (saavnAlbResp != null && !saavnAlbResp.isEmpty()) {
-                    JSONObject saavnAlbJson = new JSONObject(saavnAlbResp);
-                    JSONArray albResults = saavnAlbJson.optJSONArray("results");
-                    if (albResults != null) {
-                        for (int i = 0; i < albResults.length(); i++) {
-                            JSONObject a = albResults.getJSONObject(i);
-                            String aId = a.optString("id", "");
-                            if (aId.isEmpty()) continue;
-                            String aTitle = unescapeHtml(a.optString("title", a.optString("name", "")));
-                            String albKey = aTitle.toLowerCase();
-                            int y = 2024;
-                            try { y = Integer.parseInt(a.optString("year", "2024")); } catch (Exception ignored) {}
-                            int tCount = 6;
-                            JSONObject mInfo = a.optJSONObject("more_info");
-                            if (mInfo != null) {
-                                try { tCount = Integer.parseInt(mInfo.optString("song_count", "6")); } catch (Exception ignored) {}
+            List<String> albumQueries = new ArrayList<>();
+            albumQueries.add(queryWithLang);
+            if (hasOstIntent && !coreSearchQuery.equalsIgnoreCase(queryWithLang)) {
+                albumQueries.add(coreSearchQuery);
+                albumQueries.add(coreSearchQuery + " original background score");
+            }
+            for (String aq : albumQueries) {
+                try {
+                    String saavnSearchAlbUrl = "https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=" + URLEncoder.encode(aq, "UTF-8") + "&n=20&p=1";
+                    String saavnAlbResp = httpGet(saavnSearchAlbUrl, 4500);
+                    if (saavnAlbResp != null && !saavnAlbResp.isEmpty()) {
+                        JSONObject saavnAlbJson = new JSONObject(saavnAlbResp);
+                        JSONArray albResults = saavnAlbJson.optJSONArray("results");
+                        if (albResults != null) {
+                            for (int i = 0; i < albResults.length(); i++) {
+                                JSONObject a = albResults.getJSONObject(i);
+                                String aId = a.optString("id", "");
+                                if (aId.isEmpty()) continue;
+                                String aTitle = unescapeHtml(a.optString("title", a.optString("name", "")));
+                                String albKey = aTitle.toLowerCase();
+                                int y = 2024;
+                                try { y = Integer.parseInt(a.optString("year", "2024")); } catch (Exception ignored) {}
+                                int tCount = 6;
+                                JSONObject mInfo = a.optJSONObject("more_info");
+                                if (mInfo != null) {
+                                    try { tCount = Integer.parseInt(mInfo.optString("song_count", "6")); } catch (Exception ignored) {}
+                                }
+                                if (!seenAlbums.containsKey(albKey)) {
+                                    JSONObject albObj = new JSONObject();
+                                    albObj.put("id", "saavn_album_" + aId);
+                                    albObj.put("title", aTitle);
+                                    albObj.put("artist", unescapeHtml(a.optString("subtitle", a.optString("primary_artists", "Soundtrack"))));
+                                    albObj.put("artwork", upgradeArtwork(a.optString("image", "")));
+                                    albObj.put("year", y);
+                                    albObj.put("genre", a.optString("language", "Soundtrack"));
+                                    albObj.put("trackCount", tCount);
+                                    seenAlbums.put(albKey, albObj);
+                                    albums.put(albObj);
+                                } else {
+                                    JSONObject existingAlb = seenAlbums.get(albKey);
+                                    existingAlb.put("id", "saavn_album_" + aId);
+                                    existingAlb.put("trackCount", tCount);
+                                    existingAlb.put("year", y);
+                                }
                             }
-                            if (!seenAlbums.containsKey(albKey)) {
-                                JSONObject albObj = new JSONObject();
-                                albObj.put("id", "saavn_album_" + aId);
-                                albObj.put("title", aTitle);
-                                albObj.put("artist", unescapeHtml(a.optString("subtitle", a.optString("primary_artists", "Soundtrack"))));
-                                albObj.put("artwork", upgradeArtwork(a.optString("image", "")));
-                                albObj.put("year", y);
-                                albObj.put("genre", a.optString("language", "Soundtrack"));
-                                albObj.put("trackCount", tCount);
-                                seenAlbums.put(albKey, albObj);
-                                albums.put(albObj);
-                            } else {
-                                JSONObject existingAlb = seenAlbums.get(albKey);
-                                existingAlb.put("id", "saavn_album_" + aId);
-                                existingAlb.put("trackCount", tCount);
-                                existingAlb.put("year", y);
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "search.getAlbumResults in searchOnlineCatalog error: " + e.getMessage());
+                }
+            }
+
+            // 1c. Hydrate top official matching multi-track album so every soundtrack/OST track is included
+            try {
+                String topSaavnAlbumId = null;
+                int topAlbScore = 0;
+                for (int i = 0; i < albums.length(); i++) {
+                    JSONObject alb = albums.getJSONObject(i);
+                    String aid = alb.optString("id", "");
+                    if (!aid.startsWith("saavn_album_") || alb.optInt("trackCount", 0) < 3) continue;
+                    int lex = computeAlbumLexicalScore(alb, coreQueryTokens, normCleanQ, normCoreQ, hasOstIntent);
+                    if (hasOstIntent && textContainsOstCue(alb.optString("title", ""))) {
+                        lex += 1200;
+                    }
+                    if (lex >= 1600 && lex > topAlbScore) {
+                        topAlbScore = lex;
+                        topSaavnAlbumId = aid;
+                    }
+                }
+                if (topSaavnAlbumId != null) {
+                    JSONObject albDet = getAlbumDetails(topSaavnAlbumId);
+                    if (albDet != null) {
+                        JSONArray albTracks = albDet.optJSONArray("tracks");
+                        if (albTracks != null) {
+                            for (int i = 0; i < albTracks.length(); i++) {
+                                tracks.put(albTracks.getJSONObject(i));
                             }
                         }
                     }
                 }
-            } catch (Exception e) {
-                Log.w(TAG, "search.getAlbumResults in searchOnlineCatalog error: " + e.getMessage());
-            }
+            } catch (Exception ignored) {}
 
             // Check if query already has a strong track or album match before deciding iTunes supplement
             boolean hasExactTrackOrAlbum = false;
@@ -3381,64 +3653,95 @@ public class AuraEmbeddedServer {
                 sortedArtists.put(artItem);
             }
 
-            // Rank albums by query relevance so exact album matches appear first
+            // Rank & filter albums strictly by word-boundary token relevance + OST/BGM intent
             List<JSONObject> albList = new ArrayList<>();
+            List<JSONObject> exactAlbList = new ArrayList<>();
+            List<JSONObject> strongAlbList = new ArrayList<>();
+            List<JSONObject> weakAlbList = new ArrayList<>();
+            final boolean ostIntentFinal = hasOstIntent;
             for (int i = 0; i < albums.length(); i++) {
-                albList.add(albums.getJSONObject(i));
+                JSONObject alb = albums.getJSONObject(i);
+                int lex = computeAlbumLexicalScore(alb, coreQueryTokens, normQ, normCoreQ, ostIntentFinal);
+                if (lex >= 1200) {
+                    exactAlbList.add(alb);
+                } else if (lex >= 400) {
+                    strongAlbList.add(alb);
+                } else if (lex > 0) {
+                    weakAlbList.add(alb);
+                }
+                albList.add(alb);
             }
-            Collections.sort(albList, (a1, a2) -> {
-                String t1 = a1.optString("title", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String t2 = a2.optString("title", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String ar1 = a1.optString("artist", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String ar2 = a2.optString("artist", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                int s1 = (t1.equals(normQ) ? 2000 : (t1.startsWith(normQ) ? 1000 : (t1.contains(normQ) ? 500 : 0)))
-                    + (ar1.contains(normCanonical) ? 200 : 0)
-                    + (a1.optString("id", "").startsWith("saavn_album_") || a1.optString("id", "").startsWith("itunes_album_") ? 150 : 0);
-                int s2 = (t2.equals(normQ) ? 2000 : (t2.startsWith(normQ) ? 1000 : (t2.contains(normQ) ? 500 : 0)))
-                    + (ar2.contains(normCanonical) ? 200 : 0)
-                    + (a2.optString("id", "").startsWith("saavn_album_") || a2.optString("id", "").startsWith("itunes_album_") ? 150 : 0);
+            List<JSONObject> chosenAlbums = !exactAlbList.isEmpty() ? exactAlbList : (!strongAlbList.isEmpty() ? strongAlbList : (!weakAlbList.isEmpty() ? weakAlbList : albList));
+            Collections.sort(chosenAlbums, (a1, a2) -> {
+                int s1 = computeAlbumLexicalScore(a1, coreQueryTokens, normQ, normCoreQ, ostIntentFinal)
+                    + (ostIntentFinal && textContainsOstCue(a1.optString("title", "")) ? 1200 : 0)
+                    + (a1.optInt("trackCount", 1) >= 3 ? 250 : 0)
+                    + (a1.optString("id", "").startsWith("saavn_album_") || a1.optString("id", "").startsWith("itunes_album_") ? 120 : 0);
+                int s2 = computeAlbumLexicalScore(a2, coreQueryTokens, normQ, normCoreQ, ostIntentFinal)
+                    + (ostIntentFinal && textContainsOstCue(a2.optString("title", "")) ? 1200 : 0)
+                    + (a2.optInt("trackCount", 1) >= 3 ? 250 : 0)
+                    + (a2.optString("id", "").startsWith("saavn_album_") || a2.optString("id", "").startsWith("itunes_album_") ? 120 : 0);
                 return Integer.compare(s2, s1);
             });
             JSONArray sortedAlbums = new JSONArray();
-            for (JSONObject albItem : albList) {
+            for (JSONObject albItem : chosenAlbums) {
                 sortedAlbums.put(albItem);
             }
 
-            // Rank and deduplicate tracks by title+artist relevance
+            // Rank and deduplicate tracks by canonical core title + primary artist so duplicate single/dubbed issues don't bury new OST tracks
             final String langFilter = (language != null && !language.isEmpty() && !"All".equalsIgnoreCase(language)) ? language.trim().toLowerCase() : "";
-            List<JSONObject> trkList = new ArrayList<>();
-            Set<String> seenTrackKeys = new HashSet<>();
+            Map<String, JSONObject> dedupedTracksMap = new java.util.LinkedHashMap<>();
             for (int i = 0; i < tracks.length(); i++) {
                 JSONObject tr = tracks.getJSONObject(i);
-                String tKey = (tr.optString("title", "").toLowerCase().replaceAll("[^a-z0-9]", "")) + "_"
-                    + (extractPrimaryArtist(tr.optString("artist", "")).toLowerCase().replaceAll("[^a-z0-9]", ""));
-                if (!seenTrackKeys.contains(tKey)) {
-                    seenTrackKeys.add(tKey);
-                    trkList.add(tr);
+                String tKey = extractCoreTrackKey(tr.optString("title", ""), extractPrimaryArtist(tr.optString("artist", "")));
+                JSONObject existing = dedupedTracksMap.get(tKey);
+                if (existing == null) {
+                    dedupedTracksMap.put(tKey, tr);
+                } else {
+                    boolean newIsSaavn = tr.optString("id", "").startsWith("saavn_");
+                    boolean oldIsSaavn = existing.optString("id", "").startsWith("saavn_");
+                    boolean newMatchesLang = !langFilter.isEmpty() && langFilter.equals(tr.optString("language", "").toLowerCase());
+                    boolean oldMatchesLang = !langFilter.isEmpty() && langFilter.equals(existing.optString("language", "").toLowerCase());
+                    int newPlays = tr.optInt("playCount", 0);
+                    int oldPlays = existing.optInt("playCount", 0);
+                    if ((newMatchesLang && !oldMatchesLang)
+                            || (newMatchesLang == oldMatchesLang && ((newIsSaavn && !oldIsSaavn) || (newIsSaavn == oldIsSaavn && newPlays > oldPlays)))) {
+                        dedupedTracksMap.put(tKey, tr);
+                    }
                 }
             }
-            Collections.sort(trkList, (t1, t2) -> {
-                String n1 = t1.optString("title", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String n2 = t2.optString("title", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String a1 = t1.optString("artist", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String a2 = t2.optString("artist", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String al1 = t1.optString("album", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                String al2 = t2.optString("album", "").toLowerCase().replaceAll("[^a-z0-9]", "");
-                int sc1 = (n1.equals(normQ) ? 2500 : (n1.startsWith(normQ) ? 1200 : (n1.contains(normQ) ? 600 : 0)))
-                    + (al1.equals(normQ) ? 800 : (al1.contains(normQ) ? 300 : 0))
-                    + (a1.contains(normCanonical) ? 400 : 0)
-                    + (t1.optString("id", "").startsWith("saavn_") ? 250 : 0)
-                    + (!langFilter.isEmpty() && langFilter.equals(t1.optString("language", "").toLowerCase()) ? 350 : 0);
-                int sc2 = (n2.equals(normQ) ? 2500 : (n2.startsWith(normQ) ? 1200 : (n2.contains(normQ) ? 600 : 0)))
-                    + (al2.equals(normQ) ? 800 : (al2.contains(normQ) ? 300 : 0))
-                    + (a2.contains(normCanonical) ? 400 : 0)
-                    + (t2.optString("id", "").startsWith("saavn_") ? 250 : 0)
-                    + (!langFilter.isEmpty() && langFilter.equals(t2.optString("language", "").toLowerCase()) ? 350 : 0);
+            List<JSONObject> trkList = new ArrayList<>(dedupedTracksMap.values());
+            List<JSONObject> exactTracks = new ArrayList<>();
+            List<JSONObject> strongTracks = new ArrayList<>();
+            List<JSONObject> weakTracks = new ArrayList<>();
+            for (JSONObject tr : trkList) {
+                int lex = computeTrackLexicalScore(tr, coreQueryTokens, normQ, normCoreQ);
+                if (lex >= 1200) {
+                    exactTracks.add(tr);
+                } else if (lex >= 400) {
+                    strongTracks.add(tr);
+                } else if (lex > 0) {
+                    weakTracks.add(tr);
+                }
+            }
+            List<JSONObject> chosenTracks = !exactTracks.isEmpty() ? exactTracks : (!strongTracks.isEmpty() ? strongTracks : (!weakTracks.isEmpty() ? weakTracks : trkList));
+            Collections.sort(chosenTracks, (t1, t2) -> {
+                int sc1 = computeTrackLexicalScore(t1, coreQueryTokens, normQ, normCoreQ)
+                    + (ostIntentFinal && (textContainsOstCue(t1.optString("title", "")) || textContainsOstCue(t1.optString("album", ""))) ? 1100 : 0)
+                    + (t1.optString("id", "").startsWith("saavn_") ? 220 : 0)
+                    + (t1.optInt("year", 2020) >= 2025 ? 60 : 0)
+                    + (!langFilter.isEmpty() && langFilter.equals(t1.optString("language", "").toLowerCase()) ? 500 : 0);
+                int sc2 = computeTrackLexicalScore(t2, coreQueryTokens, normQ, normCoreQ)
+                    + (ostIntentFinal && (textContainsOstCue(t2.optString("title", "")) || textContainsOstCue(t2.optString("album", ""))) ? 1100 : 0)
+                    + (t2.optString("id", "").startsWith("saavn_") ? 220 : 0)
+                    + (t2.optInt("year", 2020) >= 2025 ? 60 : 0)
+                    + (!langFilter.isEmpty() && langFilter.equals(t2.optString("language", "").toLowerCase()) ? 500 : 0);
                 return Integer.compare(sc2, sc1);
             });
             JSONArray sortedTracks = new JSONArray();
-            for (int i = 0; i < Math.min(trkList.size(), limit); i++) {
-                sortedTracks.put(trkList.get(i));
+            int finalLimit = Math.max(limit, 45);
+            for (int i = 0; i < Math.min(chosenTracks.size(), finalLimit); i++) {
+                sortedTracks.put(chosenTracks.get(i));
             }
 
             bundle.put("tracks", sortedTracks);
@@ -3448,6 +3751,133 @@ public class AuraEmbeddedServer {
             Log.e(TAG, "searchOnlineCatalog error: " + e.getMessage(), e);
         }
         return bundle;
+    }
+
+    private String extractCoreTrackKey(String title, String primaryArtist) {
+        String cleanTitle = (title == null ? "" : title)
+            .replaceAll("(?i)\\(\\s*from\\s*[\"'][^\"']*[\"']\\s*\\)", "")
+            .replaceAll("(?i)\\[\\s*from\\s*[\"'][^\"']*[\"']\\s*\\]", "")
+            .replaceAll("(?i)-\\s*(tamil|telugu|hindi|malayalam|kannada|single)\\b", "")
+            .toLowerCase()
+            .replaceAll("[^a-z0-9]", "");
+        String cleanArt = (primaryArtist == null ? "" : primaryArtist).toLowerCase().replaceAll("[^a-z0-9]", "");
+        return cleanTitle + "_" + cleanArt;
+    }
+
+    private JSONObject getOnlineSuggestions(String query) {
+        JSONObject out = new JSONObject();
+        JSONArray queries = new JSONArray();
+        JSONArray songs = new JSONArray();
+        JSONArray albums = new JSONArray();
+        JSONArray artists = new JSONArray();
+        try {
+            if (query != null && !query.trim().isEmpty()) {
+                String cleanQ = query.trim();
+                String encoded = URLEncoder.encode(cleanQ, "UTF-8");
+                String acUrl = "https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&cc=in&includeMetaTags=1&query=" + encoded;
+                String resp = httpGet(acUrl, 2800);
+                if (resp != null && !resp.isEmpty()) {
+                    JSONObject json = new JSONObject(resp);
+                    Set<String> seenQueries = new java.util.LinkedHashSet<>();
+
+                    JSONObject topQ = json.optJSONObject("topquery");
+                    if (topQ != null && topQ.optJSONArray("data") != null) {
+                        JSONArray topArr = topQ.optJSONArray("data");
+                        for (int i = 0; i < topArr.length(); i++) {
+                            String t = unescapeHtml(topArr.getJSONObject(i).optString("title", "")).trim();
+                            if (!t.isEmpty() && seenQueries.add(t.toLowerCase())) {
+                                queries.put(t);
+                            }
+                        }
+                    }
+
+                    JSONObject sObj = json.optJSONObject("songs");
+                    if (sObj != null && sObj.optJSONArray("data") != null) {
+                        JSONArray sArr = sObj.optJSONArray("data");
+                        for (int i = 0; i < Math.min(sArr.length(), 6); i++) {
+                            JSONObject item = sArr.getJSONObject(i);
+                            String sId = item.optString("id", "");
+                            if (sId.isEmpty()) continue;
+                            String sTitle = unescapeHtml(item.optString("title", "")).trim();
+                            JSONObject more = item.optJSONObject("more_info");
+                            String sArtist = more != null ? unescapeHtml(more.optString("primary_artists", more.optString("singers", ""))).trim() : "";
+                            if (sArtist.isEmpty()) {
+                                String desc = unescapeHtml(item.optString("description", ""));
+                                if (desc.contains("·")) {
+                                    String[] parts = desc.split("·");
+                                    sArtist = parts[parts.length - 1].trim();
+                                } else {
+                                    sArtist = "Artist";
+                                }
+                            }
+                            JSONObject t = new JSONObject();
+                            t.put("id", "saavn_" + sId);
+                            t.put("title", sTitle);
+                            t.put("artist", sArtist);
+                            t.put("album", more != null ? unescapeHtml(more.optString("album", "Single")) : "Single");
+                            t.put("artwork", upgradeArtwork(item.optString("image", "")));
+                            t.put("audioUrl", "/api/v1/tracks/online/saavn_" + sId + "/stream");
+                            t.put("duration", 210);
+                            t.put("isOnline", true);
+                            songs.put(t);
+                            if (!sTitle.isEmpty() && seenQueries.add(sTitle.toLowerCase())) {
+                                queries.put(sTitle);
+                            }
+                        }
+                    }
+
+                    JSONObject aObj = json.optJSONObject("albums");
+                    if (aObj != null && aObj.optJSONArray("data") != null) {
+                        JSONArray aArr = aObj.optJSONArray("data");
+                        for (int i = 0; i < Math.min(aArr.length(), 5); i++) {
+                            JSONObject item = aArr.getJSONObject(i);
+                            String aId = item.optString("id", "");
+                            if (aId.isEmpty()) continue;
+                            String aTitle = unescapeHtml(item.optString("title", "")).trim();
+                            String aArtist = unescapeHtml(item.optString("music", "Soundtrack")).trim();
+                            JSONObject a = new JSONObject();
+                            a.put("id", "saavn_album_" + aId);
+                            a.put("title", aTitle);
+                            a.put("artist", aArtist);
+                            a.put("artwork", upgradeArtwork(item.optString("image", "")));
+                            a.put("year", item.optInt("year", 2025));
+                            albums.put(a);
+                            if (!aTitle.isEmpty() && seenQueries.add(aTitle.toLowerCase())) {
+                                queries.put(aTitle);
+                            }
+                        }
+                    }
+
+                    JSONObject arObj = json.optJSONObject("artists");
+                    if (arObj != null && arObj.optJSONArray("data") != null) {
+                        JSONArray arArr = arObj.optJSONArray("data");
+                        for (int i = 0; i < Math.min(arArr.length(), 4); i++) {
+                            JSONObject item = arArr.getJSONObject(i);
+                            String arId = item.optString("id", "");
+                            String arName = unescapeHtml(item.optString("title", "")).trim();
+                            if (arId.isEmpty() || arName.isEmpty() || isCompoundArtistName(arName)) continue;
+                            String canon = resolveArtistAlias(arName);
+                            JSONObject ar = new JSONObject();
+                            ar.put("id", "artist_" + arId + "__" + URLEncoder.encode(canon, "UTF-8"));
+                            ar.put("name", canon);
+                            ar.put("avatar", upgradeArtwork(item.optString("image", "")));
+                            ar.put("verified", isVerifiedArtist(canon));
+                            artists.put(ar);
+                            if (seenQueries.add(canon.toLowerCase())) {
+                                queries.put(canon);
+                            }
+                        }
+                    }
+                }
+            }
+            out.put("queries", queries);
+            out.put("songs", songs);
+            out.put("albums", albums);
+            out.put("artists", artists);
+        } catch (Exception e) {
+            Log.w(TAG, "getOnlineSuggestions error: " + e.getMessage());
+        }
+        return out;
     }
 
     private JSONArray getOnlineTrending(String languageOrGenre, int limit) {
@@ -3513,7 +3943,9 @@ public class AuraEmbeddedServer {
         if (streamUrlCache.containsKey(trackId)) {
             String cached = streamUrlCache.get(trackId);
             if (cached != null && !cached.isEmpty() && !cached.contains("apple.com") && !cached.contains("itunes-assets")) {
-                String targetSuffix = "STANDARD".equalsIgnoreCase(effectiveTier) ? "_160.mp4" : "_320.mp4";
+                String targetSuffix = "LOW".equalsIgnoreCase(effectiveTier)
+                        ? "_96.mp4"
+                        : ("STANDARD".equalsIgnoreCase(effectiveTier) ? "_160.mp4" : "_320.mp4");
                 String adapted = cached.replace("_160.mp4", targetSuffix).replace("_320.mp4", targetSuffix).replace("_96.mp4", targetSuffix);
                 streamUrlCache.put(cacheKey, adapted);
                 return adapted;

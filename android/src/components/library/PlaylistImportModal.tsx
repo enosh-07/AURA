@@ -450,7 +450,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                               : 'bg-teal-500/15 text-teal-300 border border-teal-400/25'
                           }`}>
-                            {isMatched ? '320k MASTER' : '320k READY'}
+                            {isMatched ? '320 KBPS' : 'READY'}
                           </span>
                         </div>
                       </div>

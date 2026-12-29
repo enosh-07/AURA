@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Track } from '../../types/audio';
 import { TrackArtwork } from './TrackArtwork';
 import { useAudioStore } from '../../stores/useAudioStore';
@@ -295,184 +296,239 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         </button>
 
         {/* More Actions 3-dots Menu */}
-        <div className="relative">
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
           <button
-            onClick={() => setShowMenu(!showMenu)}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowMenu(!showMenu);
+            }}
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors active:scale-95"
             aria-label="More track options"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
 
-          {showMenu && (
-            <div className="absolute right-0 top-9 z-30 w-52 bg-aura-card border border-aura-border rounded-2xl p-1.5 shadow-2xl flex flex-col gap-1 text-xs backdrop-blur-xl">
-              {/* Menu Track Info Header */}
-              <div className="px-3 py-1.5 border-b border-white/5 flex items-center justify-between text-[11px] text-slate-400 font-mono">
-                <span>{formatDuration(track.duration)}</span>
-                <span className="text-[10px] text-cyan-400 font-bold uppercase">{track.codec || 'AAC'} 320k</span>
-              </div>
-
-              {/* Like toggle inside menu */}
-              <button
-                onClick={() => {
-                  toggleLike(track);
+          {showMenu &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchMove={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
                   setShowMenu(false);
+                  setShowPlaylistSubmenu(false);
                 }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
+                className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
               >
-                <Heart className={`w-3.5 h-3.5 ${isLiked ? 'text-rose-500 fill-current' : 'text-slate-400'}`} />
-                <span>{isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}</span>
-              </button>
-
-              {/* Download inside menu */}
-              <button
-                onClick={() => {
-                  openDownloadModal(track);
-                  setShowMenu(false);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <Download className={`w-3.5 h-3.5 ${isDownloaded ? 'text-emerald-400' : 'text-[#f3c5a6]'}`} />
-                <span>{isDownloaded ? 'Downloaded (Offline Ready)' : 'Download Track...'}</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  const primary = track.artist ? track.artist.split(/(?:,\s*|\s+(?:feat\.|ft\.|&|with|vs\.|and)\s+)/i)[0].trim() : 'Unknown';
-                  const artistToken = `artist_${encodeURIComponent(primary)}__${encodeURIComponent(primary)}`;
-                  openArtistView(artistToken);
-                  setShowMenu(false);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <Users className="w-3.5 h-3.5 text-aura-cyan" />
-                <span>View Artist Profile</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  playNext(track);
-                  setShowMenu(false);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <Plus className="w-3.5 h-3.5 text-aura-cyan" />
-                <span>Play Next</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  addToQueue(track);
-                  setShowMenu(false);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <ListPlus className="w-3.5 h-3.5 text-aura-violet" />
-                <span>Add to Queue</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  startTrackRadio(track);
-                  setShowMenu(false);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <Radio className="w-3.5 h-3.5 text-[#00e5ff]" />
-                <span>Start Song Radio</span>
-              </button>
-
-              <button
-                onClick={async () => {
-                  setShowMenu(false);
-                  const shareUrl = createTrackShareUrl(track.id).url;
-                  const ok = await shareContent({
-                    title: track.title,
-                    text: `Listen to "${track.title}" by ${track.artist} on AURA`,
-                    url: shareUrl,
-                  });
-                  if (ok) {
-                    setShareSuccess(true);
-                    setTimeout(() => setShareSuccess(false), 2000);
-                  }
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <Share2 className="w-3.5 h-3.5 text-aura-cyan" />
-                <span>{canShare ? 'Share Track' : 'Copy Share Link'}</span>
-              </button>
-
-              {track.isLocal && (
-                <button
-                  onClick={async () => {
-                    setShowMenu(false);
-                    await uploadTrackToCloud(track.id);
-                  }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-aura-cyan/15 text-left text-aura-cyan font-medium"
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full sm:max-w-sm bg-[#121216] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 pb-[calc(var(--safe-area-bottom,0px)+1.25rem)] sm:pb-4 shadow-2xl flex flex-col gap-1.5 text-sm max-h-[82vh] overflow-y-auto"
                 >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>Sync to Cloud</span>
-                </button>
-              )}
+                  {/* Drag Handle on Mobile */}
+                  <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-2 sm:hidden" />
 
-              {/* Add to Playlist trigger */}
-              <button
-                onClick={() => setShowPlaylistSubmenu(!showPlaylistSubmenu)}
-                className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-left text-slate-200"
-              >
-                <span className="flex items-center gap-2">
-                  <Music className="w-3.5 h-3.5 text-aura-amber" />
-                  <span>Add to Playlist</span>
-                </span>
-              </button>
+                  {/* Menu Track Info Header */}
+                  <div className="flex items-center gap-3 px-2 pb-3 mb-1 border-b border-white/[0.08]">
+                    <div className="w-11 h-11 rounded-xl overflow-hidden bg-[#1a1a20] shrink-0">
+                      <TrackArtwork
+                        artworkUrl={track.artwork}
+                        title={track.title}
+                        artist={track.artist}
+                        accentColor={track.accentColor}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span className="text-sm font-bold text-white truncate">{track.title}</span>
+                      <span className="text-xs text-zinc-400 truncate">
+                        {track.artist} · {formatDuration(track.duration)}
+                      </span>
+                    </div>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.07] text-zinc-300 font-semibold uppercase shrink-0">
+                      {track.codec || 'AAC'} 320k
+                    </span>
+                  </div>
 
-              {showPlaylistSubmenu && (
-                <div className="pl-3 py-1 flex flex-col gap-1 border-t border-white/5 max-h-40 overflow-y-auto">
+                  {/* Like toggle inside menu */}
                   <button
+                    type="button"
+                    onClick={() => {
+                      toggleLike(track);
+                      setShowMenu(false);
+                    }}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <Heart className={`w-4 h-4 ${isLiked ? 'text-rose-500 fill-current' : 'text-zinc-400'}`} />
+                    <span>{isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}</span>
+                  </button>
+
+                  {/* Download inside menu */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openDownloadModal(track);
+                      setShowMenu(false);
+                    }}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <Download className={`w-4 h-4 ${isDownloaded ? 'text-emerald-400' : 'text-[#f4c2c2]'}`} />
+                    <span>{isDownloaded ? 'Downloaded (Offline Ready)' : 'Download Track...'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const primary = track.artist
+                        ? track.artist.split(/(?:,\s*|\s+(?:feat\.|ft\.|&|with|vs\.|and)\s+)/i)[0].trim()
+                        : 'Unknown';
+                      const artistToken = `artist_${encodeURIComponent(primary)}__${encodeURIComponent(primary)}`;
+                      openArtistView(artistToken);
+                      setShowMenu(false);
+                    }}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <Users className="w-4 h-4 text-zinc-400" />
+                    <span>View Artist Profile</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playNext(track);
+                      setShowMenu(false);
+                    }}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <Plus className="w-4 h-4 text-zinc-400" />
+                    <span>Play Next</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addToQueue(track);
+                      setShowMenu(false);
+                    }}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <ListPlus className="w-4 h-4 text-zinc-400" />
+                    <span>Add to Queue</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      startTrackRadio(track);
+                      setShowMenu(false);
+                    }}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <Radio className="w-4 h-4 text-[#f4c2c2]" />
+                    <span>Start Song Radio</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={async () => {
-                      const name = window.prompt('Enter new playlist title:', track.title + ' Mix');
-                      if (name && name.trim()) {
-                        const newPl = await createPlaylist(name.trim(), 'Created from track menu', [track.id]);
-                        await addTrackToPlaylist(newPl.id, track.id, track);
-                        setShowMenu(false);
-                        setShowPlaylistSubmenu(false);
+                      setShowMenu(false);
+                      const shareUrl = createTrackShareUrl(track.id).url;
+                      const ok = await shareContent({
+                        title: track.title,
+                        text: `Listen to "${track.title}" by ${track.artist} on AURA`,
+                        url: shareUrl,
+                      });
+                      if (ok) {
+                        setShareSuccess(true);
+                        setTimeout(() => setShareSuccess(false), 2000);
                       }
                     }}
-                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-white/10 text-left text-aura-cyan text-xs font-semibold truncate"
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
                   >
-                    <Plus className="w-3 h-3 shrink-0" />
-                    <span>+ New Playlist</span>
+                    <Share2 className="w-4 h-4 text-zinc-400" />
+                    <span>{canShare ? 'Share Track' : 'Copy Share Link'}</span>
                   </button>
-                  {playlists.map((pl) => (
-                    <button
-                      key={pl.id}
-                      onClick={() => {
-                        addTrackToPlaylist(pl.id, track.id, track);
-                        setShowMenu(false);
-                        setShowPlaylistSubmenu(false);
-                      }}
-                      className="px-2 py-1 rounded-lg hover:bg-white/10 text-left text-aura-muted hover:text-white truncate text-xs"
-                    >
-                      {pl.title}
-                    </button>
-                  ))}
-                </div>
-              )}
 
-              {onRemoveFromPlaylist && (
-                <button
-                  onClick={() => {
-                    onRemoveFromPlaylist();
-                    setShowMenu(false);
-                  }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-red-500/20 text-red-400 text-left border-t border-white/5 mt-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Remove from Playlist</span>
-                </button>
-              )}
-            </div>
-          )}
+                  {track.isLocal && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShowMenu(false);
+                        await uploadTrackToCloud(track.id);
+                      }}
+                      className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left text-[#f4c2c2] font-medium"
+                    >
+                      <UploadCloud className="w-4 h-4" />
+                      <span>Sync to Cloud</span>
+                    </button>
+                  )}
+
+                  {/* Add to Playlist trigger */}
+                  <button
+                    type="button"
+                    onClick={() => setShowPlaylistSubmenu(!showPlaylistSubmenu)}
+                    className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] text-left text-zinc-100"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Music className="w-4 h-4 text-zinc-400" />
+                      <span>Add to Playlist</span>
+                    </span>
+                  </button>
+
+                  {showPlaylistSubmenu && (
+                    <div className="pl-4 py-1.5 flex flex-col gap-1 border-t border-white/[0.06] max-h-40 overflow-y-auto">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const name = window.prompt('Enter new playlist title:', track.title + ' Mix');
+                          if (name && name.trim()) {
+                            const newPl = await createPlaylist(name.trim(), 'Created from track menu', [track.id]);
+                            await addTrackToPlaylist(newPl.id, track.id, track);
+                            setShowMenu(false);
+                            setShowPlaylistSubmenu(false);
+                          }
+                        }}
+                        className="flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 text-left text-[#f4c2c2] text-xs font-semibold truncate"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>New Playlist</span>
+                      </button>
+                      {playlists.map((pl) => (
+                        <button
+                          type="button"
+                          key={pl.id}
+                          onClick={() => {
+                            addTrackToPlaylist(pl.id, track.id, track);
+                            setShowMenu(false);
+                            setShowPlaylistSubmenu(false);
+                          }}
+                          className="px-2.5 py-2 rounded-lg hover:bg-white/10 text-left text-zinc-300 hover:text-white truncate text-xs"
+                        >
+                          {pl.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {onRemoveFromPlaylist && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRemoveFromPlaylist();
+                        setShowMenu(false);
+                      }}
+                      className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-rose-400 text-left border-t border-white/[0.06] mt-1"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Remove from Playlist</span>
+                    </button>
+                  )}
+                </div>
+              </div>,
+              document.body
+            )}
         </div>
       </div>
     </div>

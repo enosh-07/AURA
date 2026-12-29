@@ -1135,6 +1135,149 @@ export class ApiClient {
     }
   }
 
+  public extractCoreTrackKey(title: string, artist: string): string {
+    const cleanTitle = (title || '')
+      .replace(/\(\s*from\s*["'][^"']*["']\s*\)/gi, '')
+      .replace(/\[\s*from\s*["'][^"']*["']\s*\]/gi, '')
+      .replace(/-\s*(tamil|telugu|hindi|malayalam|kannada|single)\b/gi, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    const primaryArtist = trackIntelligenceService.extractArtists(artist || '').primary || artist || '';
+    const cleanArt = primaryArtist.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return `${cleanTitle}_${cleanArt}`;
+  }
+
+  public async getSearchSuggestions(
+    query: string,
+    signal?: AbortSignal
+  ): Promise<{ queries: string[]; songs: Track[]; albums: Album[]; artists: Artist[] }> {
+    const cleanQ = (query || '').trim();
+    if (!cleanQ) return { queries: [], songs: [], albums: [], artists: [] };
+
+    const cacheKey = `suggest_${cleanQ.toLowerCase()}`;
+    const cached = this.getCached<{ queries: string[]; songs: Track[]; albums: Album[]; artists: Artist[] }>(cacheKey);
+    if (cached) return cached;
+
+    const decodeEntities = (s: string) =>
+      (s || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      if (signal) {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+      const res = await fetch(`${this.getBaseUrl()}/tracks/online/suggest?q=${encodeURIComponent(cleanQ)}`, {
+        headers: this.getHeaders(),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeoutId));
+
+      if (res.ok) {
+        const json = await res.json();
+        const data = json?.data;
+        if (data && ((data.queries?.length || 0) > 0 || (data.songs?.length || 0) > 0 || (data.albums?.length || 0) > 0 || (data.artists?.length || 0) > 0)) {
+          const formatted = {
+            queries: Array.isArray(data.queries) ? data.queries : [],
+            songs: (Array.isArray(data.songs) ? data.songs : []).map((t: any) => ({
+              ...t,
+              audioUrl: this.normalizeAudioUrl(t.audioUrl, t.id),
+            })),
+            albums: Array.isArray(data.albums) ? data.albums : [],
+            artists: Array.isArray(data.artists) ? data.artists : [],
+          };
+          this.setCache(cacheKey, formatted, 3 * 60 * 1000);
+          return formatted;
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return { queries: [], songs: [], albums: [], artists: [] };
+    }
+
+    const isTestEnv = typeof process !== 'undefined' && (process.env?.NODE_ENV === 'test' || !!process.env?.VITEST);
+    if (isTestEnv) return { queries: [], songs: [], albums: [], artists: [] };
+
+    try {
+      const acUrl = `https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&cc=in&includeMetaTags=1&query=${encodeURIComponent(cleanQ)}`;
+      const res = await fetch(acUrl, { signal: signal || AbortSignal.timeout(3000) });
+      if (!res.ok) return { queries: [], songs: [], albums: [], artists: [] };
+      const json = await res.json();
+      const seenQueries = new Set<string>();
+      const queries: string[] = [];
+
+      for (const item of json?.topquery?.data || []) {
+        const t = decodeEntities(item?.title || '');
+        if (t && !seenQueries.has(t.toLowerCase())) {
+          seenQueries.add(t.toLowerCase());
+          queries.push(t);
+        }
+      }
+
+      const songs: Track[] = (json?.songs?.data || []).slice(0, 6).map((item: any) => {
+        const sId = `saavn_${item.id}`;
+        const title = decodeEntities(item.title || '');
+        const more = item.more_info || {};
+        const rawArtist = decodeEntities(more.primary_artists || more.singers || '');
+        const fallbackArtist = decodeEntities(item.description || '').split('·').pop()?.trim() || 'Artist';
+        const artist = rawArtist || fallbackArtist;
+        if (title && !seenQueries.has(title.toLowerCase())) {
+          seenQueries.add(title.toLowerCase());
+          queries.push(title);
+        }
+        return {
+          id: sId,
+          title,
+          artist,
+          album: decodeEntities(more.album || 'Single'),
+          artwork: (item.image || '').replace(/150x150|50x50/, '500x500'),
+          audioUrl: this.normalizeAudioUrl(`${this.getBaseUrl()}/tracks/online/${sId}/stream`, sId),
+          duration: 210,
+          isOnline: true,
+        } as Track;
+      });
+
+      const albums: Album[] = (json?.albums?.data || []).slice(0, 5).map((item: any) => {
+        const title = decodeEntities(item.title || '');
+        if (title && !seenQueries.has(title.toLowerCase())) {
+          seenQueries.add(title.toLowerCase());
+          queries.push(title);
+        }
+        return {
+          id: `saavn_album_${item.id}`,
+          title,
+          artist: decodeEntities(item.music || 'Soundtrack'),
+          artwork: (item.image || '').replace(/150x150|50x50/, '500x500'),
+          year: item.year ? parseInt(item.year, 10) : 2025,
+          genre: decodeEntities(item.language || 'Soundtrack'),
+          trackIds: [],
+        } as Album;
+      });
+
+      const artists: Artist[] = (json?.artists?.data || [])
+        .filter((item: any) => item?.id && item?.title && !/,|\s&\s|\b(?:feat\.?|ft\.?)\b/i.test(item.title))
+        .slice(0, 4)
+        .map((item: any) => {
+          const name = trackIntelligenceService.resolveArtistAlias(decodeEntities(item.title));
+          if (name && !seenQueries.has(name.toLowerCase())) {
+            seenQueries.add(name.toLowerCase());
+            queries.push(name);
+          }
+          return {
+            id: `artist_${item.id}__${encodeURIComponent(name)}`,
+            name,
+            avatar: (item.image || '').replace(/150x150|50x50/, '500x500'),
+            verified: trackIntelligenceService.isVerifiedArtist(name),
+            trackIds: [],
+          } as Artist;
+        });
+
+      const result = { queries, songs, albums, artists };
+      this.setCache(cacheKey, result, 3 * 60 * 1000);
+      return result;
+    } catch {
+      return { queries: [], songs: [], albums: [], artists: [] };
+    }
+  }
+
   public async searchOnlineCatalog(
     query: string,
     language?: string,
@@ -1389,14 +1532,26 @@ export class ApiClient {
       console.warn('[ApiClient] Direct album search failed:', albErr);
     }
 
-    // 1. Query JioSaavn Public API first for full-length 320kbps streams
+    // 1. Query JioSaavn Public API (page 1 & page 2 so newly dropped singles/OSTs past #40 aren't missed)
     try {
-      const saavnUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=${limit}&p=1&q=${encodeURIComponent(effectiveQuery)}`;
-      const res = await fetch(saavnUrl, { signal: signal || AbortSignal.timeout(5000) });
+      const saavnP1Url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=40&p=1&q=${encodeURIComponent(effectiveQuery)}`;
+      const res = await fetch(saavnP1Url, { signal: signal || AbortSignal.timeout(5000) });
       if (res.ok) {
         const data = await res.json();
-        const results = data.results || [];
-        for (const item of results) {
+        const combinedResults: any[] = [...(data.results || [])];
+        if (combinedResults.length >= 25) {
+          try {
+            const saavnP2Url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=40&p=2&q=${encodeURIComponent(effectiveQuery)}`;
+            const p2Res = await fetch(saavnP2Url, { signal: signal || AbortSignal.timeout(4000) });
+            if (p2Res.ok) {
+              const p2Data = await p2Res.json();
+              if (Array.isArray(p2Data.results)) {
+                combinedResults.push(...p2Data.results);
+              }
+            }
+          } catch {}
+        }
+        for (const item of combinedResults) {
           const rawTitle = (item.title || item.song || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
           // Extract artists: prioritize artistMap.primary_artists, then singers, then primary_artists, then subtitle
           let rawArtist = '';
@@ -1409,7 +1564,7 @@ export class ApiClient {
           }
           const title = rawTitle.trim();
           const artist = rawArtist.trim();
-          const key = `${title.toLowerCase()}_${artist.toLowerCase()}`;
+          const key = this.extractCoreTrackKey(title, artist);
           if (seenTrackKeys.has(key)) continue;
           seenTrackKeys.add(key);
 
@@ -1618,10 +1773,44 @@ export class ApiClient {
       })
       .map((entry) => entry.artist);
 
+    const sortedAlbums = Array.from(albumMap.values()).sort((a, b) => {
+      const ta = (a.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const tb = (b.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const sa =
+        (ta === normQuery ? 2500 : ta.startsWith(normQuery) ? 1400 : ta.includes(normQuery) ? 500 : 0) +
+        ((a.trackCount || 1) >= 3 ? 600 : 0);
+      const sb =
+        (tb === normQuery ? 2500 : tb.startsWith(normQuery) ? 1400 : tb.includes(normQuery) ? 500 : 0) +
+        ((b.trackCount || 1) >= 3 ? 600 : 0);
+      return sb - sa;
+    });
+
+    const sortedTracks = [...fallbackTracks].sort((a, b) => {
+      const na = (a.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const nb = (b.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const ala = (a.album || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const alb = (b.album || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const aa = (a.artist || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const ab = (b.artist || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const sa =
+        (na === normQuery ? 2500 : na.startsWith(normQuery) ? 1200 : na.includes(normQuery) ? 700 : 0) +
+        (ala === normQuery ? 900 : ala.includes(normQuery) ? 450 : 0) +
+        (aa.includes(normCanonical) ? 400 : 0) +
+        (a.id.startsWith('saavn_') ? 300 : 0) +
+        ((a.year || 2020) >= 2025 ? 80 : 0);
+      const sb =
+        (nb === normQuery ? 2500 : nb.startsWith(normQuery) ? 1200 : nb.includes(normQuery) ? 700 : 0) +
+        (alb === normQuery ? 900 : alb.includes(normQuery) ? 450 : 0) +
+        (ab.includes(normCanonical) ? 400 : 0) +
+        (b.id.startsWith('saavn_') ? 300 : 0) +
+        ((b.year || 2020) >= 2025 ? 80 : 0);
+      return sb - sa;
+    });
+
     return {
-      tracks: fallbackTracks,
+      tracks: sortedTracks.slice(0, Math.max(limit, 45)),
       artists: sortedArtists,
-      albums: Array.from(albumMap.values()),
+      albums: sortedAlbums,
     };
   }
 

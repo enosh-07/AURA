@@ -116,31 +116,70 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
 
     try {
       const user = useAuthStore.getState().user;
-      const [apiPlaylists, serverLikes, serverLikedTracks, sbLikes] = await Promise.all([
-        apiClient.getPlaylists(),
-        apiClient.getLikedTrackIds(),
-        apiClient.getLikedTracks(),
+      const [apiPlaylists, serverLikes, serverLikedTracks, sbLikes, cloudSnapshot] = await Promise.all([
+        apiClient.getPlaylists().catch(() => []),
+        apiClient.getLikedTrackIds().catch(() => []),
+        apiClient.getLikedTracks().catch(() => []),
         user?.id ? supabaseLikesService.getLikedTrackIds(user.id) : Promise.resolve([]),
+        user?.id ? supabaseLikesService.getCloudLibrarySnapshot() : Promise.resolve(null),
       ]);
 
-      // Merge backend likes with Supabase likes
-      const combinedLikeIds = Array.from(new Set([...(serverLikes || []), ...(sbLikes || [])]));
-      
-      const { likedTracks: currentLikedTracks, allTracks } = get();
-      // Combine existing cached liked tracks with newly returned server tracks
+      const snapshotTracks = cloudSnapshot?.likedTracks || [];
+      const snapshotPlaylists = cloudSnapshot?.playlists || [];
+
+      // Merge backend likes + Supabase table likes + instant Supabase cloud snapshot likes
+      const combinedLikeIds = Array.from(
+        new Set([
+          ...(serverLikes || []),
+          ...(sbLikes || []),
+          ...snapshotTracks.map((t: any) => t?.id).filter(Boolean),
+        ])
+      );
+
+      const { likedTracks: currentLikedTracks, allTracks, playlists: currentPlaylists } = get();
+      // Combine full Track metadata from cloud snapshot + backend + local cache so retrieved likes show immediately
       const trackMap = new Map<string, Track>();
-      for (const t of currentLikedTracks) trackMap.set(t.id, t);
-      for (const t of (serverLikedTracks || [])) trackMap.set(t.id, t);
+      for (const t of allTracks) if (t?.id) trackMap.set(t.id, t);
+      for (const t of currentLikedTracks) if (t?.id) trackMap.set(t.id, t);
+      for (const t of serverLikedTracks || []) if (t?.id) trackMap.set(t.id, t);
+      for (const t of snapshotTracks) if (t?.id) trackMap.set(t.id, t as Track);
 
       const resolvedLikedTracks = Array.from(trackMap.values()).filter((t) =>
         combinedLikeIds.includes(t.id)
       );
 
+      // Merge playlists by id across local SQLite backend and cloud snapshot
+      const plMap = new Map<string, Playlist>();
+      for (const pl of currentPlaylists || []) if (pl?.id) plMap.set(pl.id, pl);
+      for (const pl of Array.isArray(apiPlaylists) ? apiPlaylists : []) if (pl?.id) plMap.set(pl.id, pl);
+      for (const pl of snapshotPlaylists) {
+        if (pl?.id && !plMap.has(pl.id)) {
+          plMap.set(pl.id, pl);
+        }
+      }
+      const mergedPlaylists = Array.from(plMap.values());
+      const mergedAllTracks = Array.from(
+        new Map<string, Track>([...allTracks, ...resolvedLikedTracks].map((t) => [t.id, t])).values()
+      );
+
       set((state) => ({
-        playlists: apiPlaylists && Array.isArray(apiPlaylists) ? apiPlaylists : state.playlists,
+        playlists: mergedPlaylists.length > 0 ? mergedPlaylists : state.playlists,
         likedSongIds: combinedLikeIds.length > 0 ? combinedLikeIds : state.likedSongIds,
         likedTracks: resolvedLikedTracks.length > 0 ? resolvedLikedTracks : state.likedTracks,
+        allTracks: mergedAllTracks,
       }));
+
+      // Cache locally in IDB immediately for 0ms reads
+      Promise.all([
+        idbService.saveLikedSongIds(combinedLikeIds),
+        idbService.saveLikedTracks(resolvedLikedTracks),
+        idbService.savePlaylists(mergedPlaylists),
+      ]).catch(() => {});
+
+      // Keep cloud snapshot fresh with merged device+cloud songs
+      if (user?.id && (resolvedLikedTracks.length > 0 || mergedPlaylists.length > 0)) {
+        supabaseLikesService.syncCloudLibrarySnapshot(resolvedLikedTracks, mergedPlaylists).catch(() => {});
+      }
 
       // Flush any offline changes that were queued
       await get().flushPendingLikeMutations();
@@ -420,7 +459,10 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     try {
       const ok = await apiClient.toggleLike(trackId, !isAlreadyLiked, trackPayload);
       if (isAuth && user?.id) {
-        await supabaseLikesService.syncLike(user.id, trackId, !isAlreadyLiked).catch(console.warn);
+        await Promise.allSettled([
+          supabaseLikesService.syncLike(user.id, trackId, !isAlreadyLiked),
+          supabaseLikesService.syncCloudLibrarySnapshot(updatedTracks, get().playlists),
+        ]);
       }
       if (!ok) {
         throw new Error('Server rejected like update');

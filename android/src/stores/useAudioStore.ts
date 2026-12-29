@@ -12,6 +12,8 @@ import {
   RepeatMode,
   QualityTier,
   QualityPreference,
+  normalizeStreamingQualityPreference,
+  getStreamQualityParameters,
   PlayerPresentationMode,
   FullPlayerTab,
   LyricsState,
@@ -37,6 +39,7 @@ import {
   setBackgroundPlaybackCallbacks,
 } from '../platform/backgroundPlayback';
 import { requestNativeAudioFocus, abandonNativeAudioFocus } from '../platform';
+import { isAndroid } from '../platform/platform';
 import { registerDeepLinkListeners, addDeepLinkHandler } from '../platform/deepLinks';
 import { DownloadManager } from '../platform/downloads';
 import { listeningEventService } from '../services/listeningEvent.service';
@@ -164,8 +167,82 @@ interface AudioStoreState {
   loadRecentHistory: () => Promise<void>;
 }
 
+export const MINI_PLAYER_SESSION_KEY = 'aura_mini_player_session_v1';
+export const MINI_PLAYER_SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+export interface PersistedMiniPlayerSession {
+  currentTrack: Track;
+  queue: Track[];
+  queueIndex: number;
+  currentTime: number;
+  duration: number;
+  playbackContext: PlaybackContext | null;
+  savedAt: number;
+}
+
+export function clearMiniPlayerSession(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(MINI_PLAYER_SESSION_KEY);
+  } catch {}
+}
+
+export function readValidMiniPlayerSession(now: number = Date.now()): PersistedMiniPlayerSession | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(MINI_PLAYER_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedMiniPlayerSession;
+    if (!parsed || !parsed.currentTrack || !parsed.currentTrack.id || typeof parsed.savedAt !== 'number') {
+      clearMiniPlayerSession();
+      return null;
+    }
+    if (now - parsed.savedAt > MINI_PLAYER_SESSION_TTL_MS) {
+      clearMiniPlayerSession();
+      return null;
+    }
+    return {
+      currentTrack: parsed.currentTrack,
+      queue: Array.isArray(parsed.queue) && parsed.queue.length > 0 ? parsed.queue : [parsed.currentTrack],
+      queueIndex: typeof parsed.queueIndex === 'number' && parsed.queueIndex >= 0 ? parsed.queueIndex : 0,
+      currentTime: typeof parsed.currentTime === 'number' && parsed.currentTime >= 0 ? parsed.currentTime : 0,
+      duration: typeof parsed.duration === 'number' && parsed.duration > 0 ? parsed.duration : (parsed.currentTrack.duration || 0),
+      playbackContext: parsed.playbackContext || null,
+      savedAt: parsed.savedAt,
+    };
+  } catch {
+    clearMiniPlayerSession();
+    return null;
+  }
+}
+
+export function saveMiniPlayerSessionNow(savedAtOverride?: number): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const state = useAudioStore.getState();
+    if (!state.currentTrack || !state.currentTrack.id) {
+      clearMiniPlayerSession();
+      return;
+    }
+    const ts = typeof savedAtOverride === 'number'
+      ? savedAtOverride
+      : (lastPlaybackActivityAt > 0 ? lastPlaybackActivityAt : Date.now());
+    const payload: PersistedMiniPlayerSession = {
+      currentTrack: state.currentTrack,
+      queue: state.queue.slice(0, 40),
+      queueIndex: state.queueIndex,
+      currentTime: state.currentTime || 0,
+      duration: state.duration || state.currentTrack.duration || 0,
+      playbackContext: state.playbackContext || null,
+      savedAt: ts,
+    };
+    localStorage.setItem(MINI_PLAYER_SESSION_KEY, JSON.stringify(payload));
+  } catch {}
+}
+
 let dbSyncTimeout: any = null;
 export function syncPlaybackToDB() {
+  saveMiniPlayerSessionNow();
   if (dbSyncTimeout) clearTimeout(dbSyncTimeout);
   dbSyncTimeout = setTimeout(() => {
     const state = useAudioStore.getState();
@@ -187,8 +264,8 @@ let sleepTimerInterval: number | null = null;
 
 const initialQualityPreference: QualityPreference =
   typeof localStorage !== 'undefined'
-    ? ((localStorage.getItem('aura_streaming_quality_preference') as QualityPreference) || 'HIGH')
-    : 'HIGH';
+    ? normalizeStreamingQualityPreference(localStorage.getItem('aura_streaming_quality_preference'))
+    : 'AUTO';
 
 const initialAudioSettings = typeof localStorage !== 'undefined'
   ? (() => {
@@ -207,22 +284,33 @@ const initialAacProfile: AacProfilePreference = initialAudioSettings.aacProfile 
 const initialBluetoothCodec: BluetoothCodecPreference = initialAudioSettings.bluetoothCodecPreference || 'auto';
 const initialSpatialAudioMode: SpatialAudioModePreference = initialAudioSettings.spatialAudioMode || 'stereo';
 
+audioEngine.setRequestedQualityPreference(initialQualityPreference);
 audioEngine.setAacProfile(initialAacProfile);
 audioEngine.setBluetoothCodecPreference(initialBluetoothCodec);
 audioEngine.setSpatialAudioMode(initialSpatialAudioMode);
 
+const initialRestoredSession = readValidMiniPlayerSession();
+let hasRestoredUnloadedSession = Boolean(initialRestoredSession);
+let lastPlaybackActivityAt = initialRestoredSession ? initialRestoredSession.savedAt : 0;
+let lastPausedAtMs = initialRestoredSession ? initialRestoredSession.savedAt : 0;
 let currentPlaybackTransactionId = 0;
 
+if (initialRestoredSession?.playbackContext) {
+  try {
+    queueManager.setPlaybackContext(initialRestoredSession.playbackContext);
+  } catch {}
+}
+
 export const useAudioStore = create<AudioStoreState>((set, get) => ({
-  currentTrack: null,
+  currentTrack: initialRestoredSession?.currentTrack ?? null,
   isPlaying: false,
-  currentTime: 0,
-  duration: 0,
+  currentTime: initialRestoredSession?.currentTime ?? 0,
+  duration: initialRestoredSession?.duration ?? 0,
   volume: 1.0,
   isMuted: false,
   playbackRate: 1.0,
-  queue: [],
-  queueIndex: 0,
+  queue: initialRestoredSession?.queue ?? [],
+  queueIndex: initialRestoredSession?.queueIndex ?? 0,
   history: [],
   shuffle: false,
   repeat: 'off',
@@ -233,7 +321,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   isBuffering: false,
 
   // Context-Aware Queue Initial State
-  playbackContext: null,
+  playbackContext: initialRestoredSession?.playbackContext ?? null,
   userQueue: [],
   recommendationQueue: [],
   autoplay: queueManager.getAutoplay(),
@@ -417,6 +505,8 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
   executePlayTrackInternal: async (track: Track, options?: PlayTrackOptions) => {
     const transactionId = ++currentPlaybackTransactionId;
+    hasRestoredUnloadedSession = false;
+    lastPlaybackActivityAt = Date.now();
     const shouldOpen = options?.autoOpenPlayer ?? false;
 
     // Ensure genuine track is prepended to history, deduplicating prior plays and excluding sample fixtures
@@ -438,8 +528,16 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
     }));
 
     idbService.saveRecentHistory(updatedHistory).catch(() => {});
+    saveMiniPlayerSessionNow(lastPlaybackActivityAt);
 
-    // Dispatch real-time listening event for personalized recommendation engine
+    // Dispatch real-time listening event for personalized recommendation engine & Music DNA analytics
+    import('./useAnalyticsStore')
+      .then(({ useAnalyticsStore }) => {
+        const analytics = useAnalyticsStore.getState();
+        analytics.initLiveTracking();
+        analytics.registerTrack(track);
+      })
+      .catch(() => {});
     listeningEventService.onTrackStart(track);
 
     if (shouldOpen) {
@@ -503,17 +601,18 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         return;
       }
       const usage = audioEngine.getDataUsageReport();
+      const tierParams = getStreamQualityParameters(effectiveTier);
       const currentDelivered: DeliveredQuality = {
         codec: usage.codec || (isOnlineTrack ? 'AAC' : 'FLAC'),
         container: isOnlineTrack ? (usage.codec === 'MP3' ? 'MP3' : 'M4A') : 'FLAC',
         bitDepth: isOnlineTrack ? null : 16,
         sampleRate: 44100,
         channels: 2,
-        bitrate: usage.bitrate || (effectiveTier === 'STANDARD' ? 160 : 320),
+        bitrate: usage.bitrate || tierParams.bitrateKbps,
         qualityTier: usage.effectiveTier || effectiveTier,
         isLossless: !isOnlineTrack && (track.codec === 'FLAC' || !!track.isLossless),
         isGenuineLossless: !isOnlineTrack && (track.codec === 'FLAC' || !!track.isLossless),
-        validationNotes: `Direct bitstream resolution (${usage.bitrate || 320} kbps ${usage.codec || 'AAC'})`,
+        validationNotes: `${tierParams.label} (${tierParams.dataRateBytesPerSec.toLocaleString()} B/s • ${tierParams.frequencyResponse})`,
       };
       set({ 
         dataUsageReport: usage,
@@ -650,10 +749,12 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   },
 
   togglePlay: () => {
-    const { isPlaying, currentTrack, currentTime, duration } = get();
+    const { isPlaying, currentTrack, currentTime, duration, queue, playbackContext } = get();
     if (!currentTrack) return;
 
     if (isPlaying) {
+      lastPlaybackActivityAt = Date.now();
+      lastPausedAtMs = lastPlaybackActivityAt;
       audioEngine.pause();
       abandonNativeAudioFocus().catch(() => {});
       set({ isPlaying: false });
@@ -663,23 +764,78 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         positionSec: currentTime,
         durationSec: duration || currentTrack.duration,
       });
+      saveMiniPlayerSessionNow(lastPlaybackActivityAt);
     } else {
+      const targetQueue = queue.length > 0 ? queue : [currentTrack];
+      const resumeSec = currentTime || 0;
+      const reloadAtResumePosition = () => {
+        hasRestoredUnloadedSession = false;
+        lastPausedAtMs = 0;
+        lastPlaybackActivityAt = Date.now();
+        return Promise.resolve(
+          get().playTrack(currentTrack, targetQueue, {
+            autoOpenPlayer: false,
+            context: playbackContext || undefined,
+          })
+        )
+          .then(() => {
+            if (resumeSec > 2 && resumeSec < ((currentTrack.duration || get().duration || 9999) - 3)) {
+              audioEngine.seek(resumeSec);
+              set({ currentTime: resumeSec });
+            }
+            saveMiniPlayerSessionNow(lastPlaybackActivityAt);
+          })
+          .catch(console.error);
+      };
+
+      if (hasRestoredUnloadedSession) {
+        void reloadAtResumePosition();
+        return;
+      }
+
+      lastPlaybackActivityAt = Date.now();
       requestNativeAudioFocus().catch(() => {});
-      audioEngine.resume().then(() => {
-        set({ isPlaying: true });
-        mediaControls.update({
-          track: currentTrack,
-          isPlaying: true,
-          positionSec: currentTime,
-          durationSec: duration || currentTrack.duration,
-        });
-      }).catch(console.error);
+      const isOnlineStream = Boolean(currentTrack.isOnline || (currentTrack.id && /^(saavn_|itunes_|audius_|jamendo_)/.test(currentTrack.id)));
+      audioEngine
+        .checkNativeNeedsReload(currentTrack.id, isOnlineStream)
+        .then((needsReload) => {
+          if (needsReload) {
+            return reloadAtResumePosition();
+          }
+          return audioEngine
+            .resume()
+            .then(() => {
+              lastPausedAtMs = 0;
+              set({ isPlaying: true });
+              mediaControls.update({
+                track: currentTrack,
+                isPlaying: true,
+                positionSec: resumeSec,
+                durationSec: duration || currentTrack.duration,
+              });
+              saveMiniPlayerSessionNow(lastPlaybackActivityAt);
+            })
+            .catch(() => reloadAtResumePosition());
+        })
+        .catch(() => reloadAtResumePosition());
     }
     syncPlaybackToDB();
   },
 
   nextTrack: () => {
-    const { currentTrack, currentTime } = get();
+    const { currentTrack, currentTime, queue, queueIndex, playbackContext } = get();
+    if (hasRestoredUnloadedSession && queue.length > 0) {
+      hasRestoredUnloadedSession = false;
+      lastPlaybackActivityAt = Date.now();
+      const nextIdx = (queueIndex + 1) % queue.length;
+      void Promise.resolve(
+        get().playTrack(queue[nextIdx], queue, {
+          autoOpenPlayer: false,
+          context: playbackContext || undefined,
+        })
+      );
+      return;
+    }
     if (currentTrack) {
       listeningEventService.onTrackSkip(currentTrack, currentTime);
     }
@@ -687,13 +843,28 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
   },
 
   prevTrack: () => {
+    const { queue, queueIndex, playbackContext } = get();
+    if (hasRestoredUnloadedSession && queue.length > 0) {
+      hasRestoredUnloadedSession = false;
+      lastPlaybackActivityAt = Date.now();
+      const prevIdx = (queueIndex - 1 + queue.length) % queue.length;
+      void Promise.resolve(
+        get().playTrack(queue[prevIdx], queue, {
+          autoOpenPlayer: false,
+          context: playbackContext || undefined,
+        })
+      );
+      return;
+    }
     queueManager.advancePrevTrack(get().currentTime);
   },
 
   seek: (seconds: number) => {
+    lastPlaybackActivityAt = Date.now();
     audioEventAdapter.notifySeekStart();
     audioEngine.seek(seconds);
     set({ currentTime: seconds });
+    saveMiniPlayerSessionNow(lastPlaybackActivityAt);
     setTimeout(() => {
       audioEventAdapter.notifySeekEnd();
     }, 150);
@@ -878,6 +1049,7 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
     }
 
     set({ streamingQualityPreference: pref });
+    audioEngine.setRequestedQualityPreference(pref);
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('aura_streaming_quality_preference', pref);
@@ -908,9 +1080,12 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         currentTrack.id.startsWith('itunes_') ||
         currentTrack.audioUrl?.includes('/online/')
       );
-      const isItunes = currentTrack.id.startsWith('itunes_') || currentTrack.audioUrl?.includes('apple.com');
+      const isDirectApplePreview = !!(
+        currentTrack.audioUrl &&
+        (currentTrack.audioUrl.includes('apple.com') || currentTrack.audioUrl.includes('mzstatic.com'))
+      );
 
-      if (isItunes) {
+      if (isDirectApplePreview) {
         // Provider exposes only fixed 256k preview. Do not interrupt playback.
         get().fetchQualityInfo(currentTrack.id);
         get().fetchQualityReport(currentTrack.id, pref);
@@ -920,14 +1095,14 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
       // For JioSaavn and multi-variant providers:
       const effectiveTier = pref === 'AUTO' ? audioEngine.getOptimalQualityForNetwork() : pref;
+      const tierParams = getStreamQualityParameters(effectiveTier);
       let signedUrl: string | undefined;
 
       if (isOnlineTrack) {
         if (currentTrack.audioUrl?.includes('saavncdn.com')) {
-          const targetSuffix = (effectiveTier === 'STANDARD' || aacProfile === 'he_aac_sbr') ? '_160.mp4' : '_320.mp4';
-          signedUrl = currentTrack.audioUrl.replace(/_(160|320|96)\.mp4/, targetSuffix);
+          signedUrl = currentTrack.audioUrl.replace(/_(160|320|96)\.mp4/, tierParams.streamSuffix);
         } else {
-          signedUrl = `${apiClient.getBaseUrl()}/tracks/online/${currentTrack.id}/stream?tier=${effectiveTier}`;
+          signedUrl = `${apiClient.getBaseUrl()}/tracks/online/${currentTrack.id}/stream?tier=${tierParams.id}`;
         }
       } else if (!currentTrack.audioUrl?.startsWith('blob:')) {
         try {
@@ -940,12 +1115,24 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         }
       }
 
-      // Only re-resolve if the stream URL actually differs from current playback
+      // Always re-resolve when URL changed (or force reload if queryless stream switched tier)
       if (signedUrl && signedUrl !== currentTrack.audioUrl) {
         currentTrack.audioUrl = signedUrl;
+        // Clear previous stream's format telemetry immediately so Quality UI reflects the newly requested bitrate cleanly
+        set({ liveStreamFormat: null });
         await audioEngine
-          .playTrack(currentTrack, { resumeTime: currentTime, signedUrl, qualityTier: effectiveTier, preference: pref })
+          .playTrack(currentTrack, { resumeTime: currentTime, signedUrl, qualityTier: tierParams.id, preference: pref })
           .catch(console.error);
+        get().fetchAudioTrackAndDeviceFormat().catch(() => {});
+        setTimeout(() => {
+          get().fetchAudioTrackAndDeviceFormat().catch(() => {});
+        }, 900);
+      }
+
+      // Keep upcoming native ExoPlayer playlist items aligned with new quality tier
+      const snap = queueManager.getSnapshot();
+      if (snap.effectiveQueue.length > 1) {
+        audioEngine.syncNativeQueue(snap.effectiveQueue, currentTrack, snap.repeat, true);
       }
 
       const usage = audioEngine.getDataUsageReport();
@@ -955,11 +1142,11 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         bitDepth: isOnlineTrack ? null : 16,
         sampleRate: 44100,
         channels: 2,
-        bitrate: usage.bitrate || (effectiveTier === 'STANDARD' ? 160 : 320),
-        qualityTier: usage.effectiveTier || effectiveTier,
+        bitrate: usage.bitrate || tierParams.bitrateKbps,
+        qualityTier: usage.effectiveTier || tierParams.id,
         isLossless: !isOnlineTrack && (currentTrack.codec === 'FLAC' || !!currentTrack.isLossless),
         isGenuineLossless: !isOnlineTrack && (currentTrack.codec === 'FLAC' || !!currentTrack.isLossless),
-        validationNotes: `Direct bitstream resolution (${usage.bitrate || 320} kbps ${usage.codec || 'AAC'})`,
+        validationNotes: `${tierParams.label} (${tierParams.dataRateBytesPerSec.toLocaleString()} B/s • ${tierParams.frequencyResponse})`,
       };
       set({ 
         dataUsageReport: usage,
@@ -1235,10 +1422,15 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
 
   restorePlaybackFromDB: async () => {
     try {
-      // Never clobber an active playing session reconciled from native ExoPlayer on Recents/reload
+      // Never clobber an active playing session or a valid local 6h Mini Player snapshot
       if (get().isPlaying && get().currentTrack) return;
+      if (hasRestoredUnloadedSession && get().currentTrack) return;
       const saved = await apiClient.getPlaybackState();
       if (!saved) return;
+      const savedTs = saved.updatedAt ? Date.parse(saved.updatedAt) : NaN;
+      if (!Number.isNaN(savedTs) && Date.now() - savedTs > MINI_PLAYER_SESSION_TTL_MS) {
+        return;
+      }
 
       const { allTracks } = useLibraryStore.getState();
       let matchedTrack = saved.currentTrack;
@@ -1270,6 +1462,19 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
         audioEngine.setRepeatMode(restoredRepeat);
         audioEngine.setShuffleModeEnabled(restoredShuffle);
 
+        const persistedPref =
+          typeof localStorage !== 'undefined'
+            ? localStorage.getItem('aura_streaming_quality_preference')
+            : null;
+        const restoredQuality: QualityPreference = persistedPref
+          ? normalizeStreamingQualityPreference(persistedPref)
+          : normalizeStreamingQualityPreference(saved.losslessTier);
+        audioEngine.setRequestedQualityPreference(restoredQuality);
+
+        // On Android mobile (where system hardware volume buttons control output),
+        // always restore 1.0 unity gain so any previous ducked DB value never traps volume low.
+        const restoredVolume = isAndroid ? 1.0 : (typeof saved.volume === 'number' ? saved.volume : 1.0);
+
         set({
           currentTrack: matchedTrack,
           isPlaying: false,
@@ -1277,15 +1482,18 @@ export const useAudioStore = create<AudioStoreState>((set, get) => ({
           queueIndex: qIdx !== -1 ? qIdx : 0,
           currentTime: saved.positionSec || 0,
           duration: matchedTrack.duration,
-          volume: typeof saved.volume === 'number' ? saved.volume : 1.0,
+          volume: restoredVolume,
           shuffle: restoredShuffle,
           repeat: restoredRepeat,
           playOnce: restoredPlayOnce,
-          streamingQualityPreference: (saved.losslessTier as any) || 'AUTO',
+          streamingQualityPreference: restoredQuality,
           bitPerfectMode: !!saved.bitPerfectMode,
         });
+        hasRestoredUnloadedSession = true;
+        lastPlaybackActivityAt = !Number.isNaN(savedTs) ? savedTs : Date.now();
+        saveMiniPlayerSessionNow(lastPlaybackActivityAt);
 
-        audioEngine.setVolume(saved.volume ?? 1.0);
+        audioEngine.setVolume(restoredVolume);
         if (saved.bitPerfectMode) {
           audioEngine.setBitPerfectMode(true);
         }
@@ -1369,8 +1577,11 @@ audioEngine.onTimeUpdateCallback = (cur, dur, buffered, bufferedAhead) => {
   }
   listeningEventService.onTimeUpdate(cur, dur);
   audioEventAdapter.notifyProgress(cur, dur);
-  if (Math.abs(cur - lastPeriodicSyncSec) >= 10) {
+  if (Math.abs(cur - lastPeriodicSyncSec) >= 5) {
     lastPeriodicSyncSec = cur;
+    if (useAudioStore.getState().isPlaying) {
+      lastPlaybackActivityAt = Date.now();
+    }
     syncPlaybackToDB();
   }
 };
@@ -1521,13 +1732,52 @@ audioEngine.onPlaybackFailure = (track, error) => {
 // Platform initialization — runs once at module load
 // ---------------------------------------------------------------------------
 
-// Register app lifecycle listeners (background/foreground)
+// Register app lifecycle listeners (background/foreground + 6-hour mini-player reset check)
 setBackgroundPlaybackCallbacks({
+  onBackground: () => {
+    const state = useAudioStore.getState();
+    if (state.isPlaying) {
+      lastPlaybackActivityAt = Date.now();
+    }
+    saveMiniPlayerSessionNow();
+  },
   onForeground: () => {
-    playbackCoordinator.reconcileWithNativePlayer().catch(() => {});
+    playbackCoordinator
+      .reconcileWithNativePlayer()
+      .then(() => {
+        const state = useAudioStore.getState();
+        if (
+          !state.isPlaying &&
+          state.currentTrack &&
+          lastPlaybackActivityAt > 0 &&
+          Date.now() - lastPlaybackActivityAt > MINI_PLAYER_SESSION_TTL_MS
+        ) {
+          clearMiniPlayerSession();
+          hasRestoredUnloadedSession = false;
+          useAudioStore.setState({
+            currentTrack: null,
+            isPlaying: false,
+            currentTime: 0,
+            duration: 0,
+            queue: [],
+            queueIndex: 0,
+            playbackContext: null,
+          });
+        }
+      })
+      .catch(() => {});
   },
 });
 registerAppLifecycleListeners().catch(() => {});
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (useAudioStore.getState().isPlaying) {
+      lastPlaybackActivityAt = Date.now();
+    }
+    saveMiniPlayerSessionNow();
+  });
+}
 
 // Register deep link handler — navigate when aura:// links are opened
 registerDeepLinkListeners().then(() => {

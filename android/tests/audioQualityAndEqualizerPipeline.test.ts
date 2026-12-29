@@ -3,7 +3,7 @@ import { audioEngine } from '../src/audio/AudioEngine';
 import { useAudioStore } from '../src/stores/useAudioStore';
 import { useAudioLabStore, EQ_PRESETS } from '../src/stores/useAudioLabStore';
 import { NativeExoPlayer, setExoPlayerAvailableForTesting } from '../src/platform/nativeExoPlayer';
-import { Track } from '../src/types/audio';
+import { Track, STREAM_QUALITY_PARAMETERS, getStreamQualityParameters } from '../src/types/audio';
 
 // Mock in-memory localStorage for Node test runner
 const mockLocalStorageMap = new Map<string, string>();
@@ -471,15 +471,15 @@ describe('AURA Mobile — Audio Quality and Equalizer Pipeline', () => {
       expect(sentVol).toBeLessThan(0.75);
     });
 
-    it('applies Loudness Normalization (-14 LUFS) and Preamp gain safely to native LoudnessEnhancer', () => {
+    it('applies safe calibrated Preamp gain without forcing clipping boost when Loudness Normalization is enabled', () => {
       const setPreampSpy = vi.spyOn(NativeExoPlayer, 'setPreamp');
       audioEngine.setLoudnessNormalization(true);
       useAudioLabStore.getState().applyPreset('Dance');
       useAudioLabStore.getState().setPreampGain(2.0);
 
       const lastGain = setPreampSpy.mock.calls[setPreampSpy.mock.calls.length - 1][0].gainDb;
-      expect(lastGain).toBeGreaterThan(3.5);
-      expect(lastGain).toBeLessThanOrEqual(8.0);
+      expect(lastGain).toBe(2.0);
+      expect(lastGain).toBeLessThanOrEqual(4.0);
     });
 
     it('configures smooth DJ crossfade duration cleanly', () => {
@@ -487,6 +487,137 @@ describe('AURA Mobile — Audio Quality and Equalizer Pipeline', () => {
       expect(audioEngine.getCrossfadeDuration()).toBe(6);
       audioEngine.setCrossfadeDuration(0);
       expect(audioEngine.getCrossfadeDuration()).toBe(0);
+    });
+
+    it('keeps user Equalizer preset & band curves undisturbed when switching across Auto, 90, 160, and 320 kbps', async () => {
+      useAudioLabStore.getState().applyPreset('Deep Bass');
+      const bassPresetBands = [...useAudioLabStore.getState().settings.bands];
+      useAudioStore.getState().setBitPerfectMode(false);
+
+      for (const pref of ['LOW', 'STANDARD', 'HIGH', 'AUTO'] as const) {
+        await useAudioStore.getState().setStreamingQualityPreference(pref);
+        expect(useAudioStore.getState().streamingQualityPreference).toBe(pref);
+        expect(useAudioLabStore.getState().settings.preset).toBe('Deep Bass');
+        expect(useAudioLabStore.getState().settings.bands).toEqual(bassPresetBands);
+        expect(useAudioLabStore.getState().settings.isBypassed).toBe(false);
+      }
+    });
+  });
+
+  describe('6. Exact 90 / 160 / 320 kbps Parameters & Network-Speed Auto Mode', () => {
+    const saavnTrack: Track = {
+      id: 'saavn_param_check',
+      title: 'Parameter Test Song',
+      artist: 'Test Artist',
+      album: 'Test Album',
+      duration: 210,
+      audioUrl: 'https://aac.saavncdn.com/532/test_song_320.mp4',
+      codec: 'AAC',
+      bitrate: 320,
+      qualityTier: 'HIGH',
+      isOnline: true,
+    };
+
+    it('enforces exact chart ratios & parameters for 90 kbps, 160 kbps, and 320 kbps', () => {
+      const p90 = STREAM_QUALITY_PARAMETERS.LOW;
+      expect(p90.bitrateKbps).toBe(90);
+      expect(p90.dataRateBytesPerSec).toBe(11250);
+      expect(p90.fileSize1MinMB).toBe(0.67);
+      expect(p90.sampleRateLabel).toBe('44.1 / 48 kHz');
+      expect(p90.channelsLabel).toBe('Mono / Stereo');
+      expect(p90.frequencyResponse).toBe('~14–15 kHz');
+      expect(p90.qualityLevel).toBe('Low');
+
+      const p160 = STREAM_QUALITY_PARAMETERS.STANDARD;
+      expect(p160.bitrateKbps).toBe(160);
+      expect(p160.dataRateBytesPerSec).toBe(20000);
+      expect(p160.fileSize1MinMB).toBe(1.20);
+      expect(p160.sampleRateLabel).toBe('44.1 / 48 kHz');
+      expect(p160.channelsLabel).toBe('Stereo');
+      expect(p160.frequencyResponse).toBe('~17–18 kHz');
+      expect(p160.qualityLevel).toBe('Medium');
+
+      const p320 = STREAM_QUALITY_PARAMETERS.HIGH;
+      expect(p320.bitrateKbps).toBe(320);
+      expect(p320.dataRateBytesPerSec).toBe(40000);
+      expect(p320.fileSize1MinMB).toBe(2.40);
+      expect(p320.sampleRateLabel).toBe('44.1 / 48 kHz');
+      expect(p320.channelsLabel).toBe('Stereo');
+      expect(p320.frequencyResponse).toBe('~20 kHz');
+      expect(p320.qualityLevel).toBe('High');
+
+      // Exact byte rate ratio check: 320k == 2x 160k, 160k / 90k == 16 / 9
+      expect(p320.dataRateBytesPerSec / p160.dataRateBytesPerSec).toBe(2);
+      expect(p160.dataRateBytesPerSec / p90.dataRateBytesPerSec).toBeCloseTo(16 / 9, 4);
+      expect(getStreamQualityParameters(90).id).toBe('LOW');
+      expect(getStreamQualityParameters(160).id).toBe('STANDARD');
+      expect(getStreamQualityParameters(320).id).toBe('HIGH');
+    });
+
+    it('delivers exact dataRateBytesPerSec, 1-min size, frequency response & stream URL for 90, 160, and 320 kbps', async () => {
+      await audioEngine.playTrack(saavnTrack, { preference: 'LOW' });
+      const r90 = audioEngine.getDataUsageReport();
+      expect(r90.effectiveTier).toBe('LOW');
+      expect(r90.bitrate).toBe(90);
+      expect(r90.dataRateBytesPerSec).toBe(11250);
+      expect(r90.estimatedDataPerMinMB).toBe(0.67);
+      expect(r90.frequencyResponse).toBe('~14–15 kHz');
+      expect(r90.qualityLevel).toBe('Low');
+      expect(audioEngine.resolveTrackStreamUrl(saavnTrack, saavnTrack.audioUrl, 'LOW')).toContain('_96.mp4');
+
+      await audioEngine.playTrack(saavnTrack, { preference: 'STANDARD' });
+      const r160 = audioEngine.getDataUsageReport();
+      expect(r160.effectiveTier).toBe('STANDARD');
+      expect(r160.bitrate).toBe(160);
+      expect(r160.dataRateBytesPerSec).toBe(20000);
+      expect(r160.estimatedDataPerMinMB).toBe(1.20);
+      expect(r160.frequencyResponse).toBe('~17–18 kHz');
+      expect(r160.qualityLevel).toBe('Medium');
+      expect(audioEngine.resolveTrackStreamUrl(saavnTrack, saavnTrack.audioUrl, 'STANDARD')).toContain('_160.mp4');
+
+      await audioEngine.playTrack(saavnTrack, { preference: 'HIGH' });
+      const r320 = audioEngine.getDataUsageReport();
+      expect(r320.effectiveTier).toBe('HIGH');
+      expect(r320.bitrate).toBe(320);
+      expect(r320.dataRateBytesPerSec).toBe(40000);
+      expect(r320.estimatedDataPerMinMB).toBe(2.40);
+      expect(r320.frequencyResponse).toBe('~20 kHz');
+      expect(r320.qualityLevel).toBe('High');
+      expect(audioEngine.resolveTrackStreamUrl(saavnTrack, saavnTrack.audioUrl, 'HIGH')).toContain('_320.mp4');
+    });
+
+    it('connects Auto mode cleanly according to live network speed (90 / 160 / 320 kbps)', () => {
+      const originalConnection = (navigator as any).connection;
+      try {
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          value: { effectiveType: '2g', downlink: 0.4, saveData: false },
+        });
+        expect(audioEngine.getOptimalQualityForNetwork()).toBe('LOW');
+
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          value: { effectiveType: '3g', downlink: 1.5, saveData: false },
+        });
+        expect(audioEngine.getOptimalQualityForNetwork()).toBe('STANDARD');
+
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          value: { effectiveType: '4g', downlink: 10.0, saveData: false },
+        });
+        expect(audioEngine.getOptimalQualityForNetwork()).toBe('HIGH');
+
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          value: { effectiveType: '4g', downlink: 10.0, saveData: true },
+        });
+        expect(audioEngine.getOptimalQualityForNetwork()).toBe('LOW');
+      } finally {
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          value: originalConnection,
+        });
+      }
     });
   });
 });

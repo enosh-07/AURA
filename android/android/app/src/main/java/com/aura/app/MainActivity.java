@@ -39,10 +39,11 @@ public class MainActivity extends BridgeActivity {
                 if (getBridge() != null && getBridge().getWebView() != null) {
                     getBridge().getWebView().post(() -> {
                         getBridge().getWebView().evaluateJavascript(
-                            "document.documentElement.style.setProperty('--android-status-bar', '" + topDp + "px');" +
-                            "document.documentElement.style.setProperty('--android-nav-bar', '" + bottomDp + "px');",
-                            null
-                        );
+                                "document.documentElement.style.setProperty('--android-status-bar', '" + topDp + "px');"
+                                        +
+                                        "document.documentElement.style.setProperty('--android-nav-bar', '" + bottomDp
+                                        + "px');",
+                                null);
                     });
                 }
                 return windowInsets;
@@ -51,27 +52,31 @@ public class MainActivity extends BridgeActivity {
             Log.w(TAG, "Edge-to-edge window insets configuration fallback: " + e.getMessage());
         }
 
-        // Start embedded local Android backend (singleton so background playback keeps resolving streams even if Activity restarts)
-        try {
-            AuraEmbeddedServer existing = AuraBackendPlugin.getServer();
-            if (existing != null && existing.isRunning()) {
-                embeddedServer = existing;
-                Log.i(TAG, "✓ Reusing active AURA Embedded Backend on " + embeddedServer.getApiBaseUrl());
-            } else {
-                embeddedServer = new AuraEmbeddedServer(this);
-                boolean started = embeddedServer.start();
-                if (started) {
-                    AuraBackendPlugin.setServer(embeddedServer);
-                    Log.i(TAG, "✓ AURA Embedded Backend started successfully on " + embeddedServer.getApiBaseUrl());
-                } else {
-                    Log.e(TAG, "Failed to start AURA Embedded Backend.");
+        // Start embedded local Android backend on a worker thread so Activity launch &
+        // WebView first paint never stall
+        AuraEmbeddedServer existing = AuraBackendPlugin.getServer();
+        if (existing != null && existing.isRunning()) {
+            embeddedServer = existing;
+            Log.i(TAG, "✓ Reusing active AURA Embedded Backend on " + embeddedServer.getApiBaseUrl());
+        } else {
+            new Thread(() -> {
+                try {
+                    AuraEmbeddedServer srv = new AuraEmbeddedServer(getApplicationContext());
+                    if (srv.start()) {
+                        embeddedServer = srv;
+                        AuraBackendPlugin.setServer(srv);
+                        Log.i(TAG, "✓ AURA Embedded Backend started asynchronously on " + srv.getApiBaseUrl());
+                    } else {
+                        Log.e(TAG, "Failed to start AURA Embedded Backend.");
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Exception starting AURA Embedded Backend: " + e.getMessage(), e);
                 }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Exception starting AURA Embedded Backend: " + e.getMessage(), e);
+            }, "aura-embedded-boot").start();
         }
 
-        // Configure WebView settings to permit loopback HTTP communication and uninterrupted audio streaming
+        // Configure WebView settings to permit loopback HTTP communication and
+        // uninterrupted audio streaming
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
             webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
@@ -97,7 +102,8 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         // Keep embedded server alive while AuraPlaybackService is playing in background
         AuraPlaybackService svc = AuraPlaybackService.getInstance();
-        boolean isBgPlaying = svc != null && svc.getPlayer() != null && (svc.getPlayer().isPlaying() || svc.getPlayer().getPlayWhenReady());
+        boolean isBgPlaying = svc != null && svc.getPlayer() != null
+                && (svc.getPlayer().isPlaying() || svc.getPlayer().getPlayWhenReady());
         if (embeddedServer != null && !isBgPlaying) {
             embeddedServer.stop();
             AuraBackendPlugin.setServer(null);

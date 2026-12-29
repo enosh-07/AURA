@@ -67,32 +67,32 @@ export const AudioLabModal: React.FC = () => {
         {/* ============================================================ */}
         {/* 1. HEADER: Title, Power Switch, Close Button                */}
         {/* ============================================================ */}
-        <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[var(--aura-accent,#00e5ff)]/15 border border-[var(--aura-accent,#00e5ff)]/30 flex items-center justify-center text-[var(--aura-accent,#00e5ff)] shadow-[0_0_15px_rgba(0,229,255,0.15)]">
-              <Sliders className="w-5 h-5" />
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-2xl bg-[var(--aura-accent,#00e5ff)]/15 border border-[var(--aura-accent,#00e5ff)]/30 flex items-center justify-center text-[var(--aura-accent,#00e5ff)] shadow-[0_0_15px_rgba(0,229,255,0.15)]">
+              <Sliders className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-black text-white tracking-tight">Equalizer</h2>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-300">
-                  5 Bands (±10 dB)
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <h2 className="text-sm sm:text-lg font-black text-white tracking-tight truncate">Equalizer</h2>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-300 whitespace-nowrap shrink-0">
+                  5-Band ±10dB
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 truncate max-w-[200px] sm:max-w-xs">
+              <p className="text-[11px] text-slate-400 truncate">
                 {currentTrack ? `${currentTrack.title} — ${currentTrack.artist}` : 'Hardware DSP Calibration'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Master Power Toggle Button */}
             <button
               onClick={() => {
                 toggleMaster();
                 haptic.impactLight();
               }}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border shrink-0 whitespace-nowrap ${
                 isMasterEnabled
                   ? 'bg-[var(--aura-accent,#00e5ff)] text-black border-[var(--aura-accent,#00e5ff)] shadow-[0_0_15px_rgba(0,229,255,0.3)]'
                   : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
@@ -109,7 +109,7 @@ export const AudioLabModal: React.FC = () => {
                 setAudioLabOpen(false);
                 haptic.selection();
               }}
-              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
+              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors shrink-0"
               aria-label="Close"
             >
               <X className="w-4 h-4" />
@@ -144,7 +144,7 @@ export const AudioLabModal: React.FC = () => {
           </div>
 
           {/* Grid of Sound Presets */}
-          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {EQ_PRESETS.map((preset) => {
               const isActive = activePresetName.toLowerCase() === preset.name.toLowerCase();
 
@@ -198,9 +198,9 @@ export const AudioLabModal: React.FC = () => {
             <input
               type="range"
               min="-6"
-              max="8"
+              max="4"
               step="0.5"
-              value={settings.preampGain || 0}
+              value={Math.max(-6, Math.min(4, settings.preampGain || 0))}
               onChange={(e) => setPreampGain(parseFloat(e.target.value))}
               className="w-full accent-[var(--aura-accent,#00e5ff)] bg-zinc-800 rounded-lg h-1.5 cursor-pointer"
             />

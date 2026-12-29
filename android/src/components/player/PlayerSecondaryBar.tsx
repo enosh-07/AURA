@@ -57,18 +57,18 @@ export const PlayerSecondaryBar: React.FC<PlayerSecondaryBarProps> = ({
         <Sliders className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
       </button>
 
-      {/* 3. Truthful Audio Quality Pill */}
+      {/* 3. Quality Feature Pill (Auto / 90 / 160 / 320 kbps) */}
       <button
         onClick={() => {
           haptic.selection();
           onOpenQualityPanel();
         }}
         className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.12] active:scale-95 text-[10.5px] font-bold text-aura-cyan tracking-wider font-mono uppercase transition-all border border-aura-cyan/30 shadow-sm"
-        title="Streaming Quality & Settings"
-        aria-label="Audio Quality"
+        title="Quality"
+        aria-label="Quality"
       >
         <Sparkles className="w-3 h-3 text-aura-cyan shrink-0" />
-        <span>{qualityLabel}</span>
+        <span>Quality • {qualityLabel}</span>
       </button>
 
       {/* 4. Output Device */}

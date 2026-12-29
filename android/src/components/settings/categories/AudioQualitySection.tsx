@@ -4,11 +4,9 @@ import { useSettingsStore } from '../../../stores/useSettingsStore';
 import { audioEngine, AudioDiagnostics } from '../../../audio/AudioEngine';
 import {
   QualityPreference,
-  AAC_PROFILE_OPTIONS,
-  BLUETOOTH_CODEC_OPTIONS,
+  STREAM_QUALITY_PARAMETERS,
+  getStreamQualityParameters,
   SPATIAL_AUDIO_OPTIONS,
-  AacProfilePreference,
-  BluetoothCodecPreference,
   SpatialAudioModePreference,
 } from '../../../types/audio';
 import { MASTER_TEST_TRACKS } from '../../player/AudioQualityPanel';
@@ -21,7 +19,6 @@ import {
   Play,
   Info,
   Activity,
-  Bluetooth,
   Check,
   ChevronDown,
   ChevronUp,
@@ -38,15 +35,21 @@ export const AudioQualitySection: React.FC = () => {
   const setBitPerfectMode = useAudioStore((state) => state.setBitPerfectMode);
   const loudnessNorm = useSettingsStore((state) => state.playback.loudnessNormalization);
   const updatePlayback = useSettingsStore((state) => state.updatePlayback);
-  const aacProfile = useAudioStore((state) => state.aacProfile);
-  const setAacProfile = useAudioStore((state) => state.setAacProfile);
-  const bluetoothCodecPreference = useAudioStore((state) => state.bluetoothCodecPreference);
-  const setBluetoothCodecPreference = useAudioStore((state) => state.setBluetoothCodecPreference);
   const spatialAudioMode = useAudioStore((state) => state.spatialAudioMode);
   const setSpatialAudioMode = useAudioStore((state) => state.setSpatialAudioMode);
+  const deviceCaps = useAudioStore((state) => state.deviceAudioCapabilities);
+  const nativeEqualizerCaps = useAudioStore((state) => state.nativeEqualizerCapabilities);
+  const fetchAudioTrackAndDeviceFormat = useAudioStore((state) => state.fetchAudioTrackAndDeviceFormat);
   const playTrack = useAudioStore((state) => state.playTrack);
+  const isSpatialWorking = !!(
+    nativeEqualizerCaps?.isVirtualizerSupported ||
+    (deviceCaps?.isSpatializerAvailable && deviceCaps?.canSpatializeMusic)
+  );
 
-  const [activeCodecTab, setActiveCodecTab] = useState<'bluetooth' | 'spatial'>('bluetooth');
+  useEffect(() => {
+    fetchAudioTrackAndDeviceFormat();
+  }, [fetchAudioTrackAndDeviceFormat]);
+
   const [showTechnicalInspector, setShowTechnicalInspector] = useState(false);
   const [diag, setDiag] = useState<AudioDiagnostics>(audioEngine.getAudioDiagnostics());
   const [crossfadeVal, setCrossfadeVal] = useState(audioEngine.getCrossfadeDuration());
@@ -60,41 +63,56 @@ export const AudioQualitySection: React.FC = () => {
     return () => clearInterval(timer);
   }, [showTechnicalInspector]);
 
-  const qualityTiers: { id: QualityPreference; label: string; badge: string; desc: string; rate: string }[] = [
-    {
-      id: 'HIGH',
-      label: 'Studio Master (320 kbps)',
-      badge: '320K MASTER',
-      rate: '320 kbps',
-      desc: 'Maximum authentic 320 kbps AAC-LC bitstream. Uncompressed dynamic range with full 20–22 kHz treble extension and transparent studio fidelity (~144 MB/hr).',
-    },
+  const netInfo = audioEngine.getNetworkSpeedInfo();
+  const activeTierParams =
+    qualityPreference === 'AUTO'
+      ? STREAM_QUALITY_PARAMETERS[netInfo.recommendedTier]
+      : getStreamQualityParameters(qualityPreference);
+
+  const qualityTiers: {
+    id: QualityPreference;
+    label: string;
+    badge: string;
+    desc: string;
+    rate: string;
+    specs: string;
+    matches?: (q: QualityPreference) => boolean;
+  }[] = [
     {
       id: 'AUTO',
-      label: 'Adaptive Auto',
-      badge: 'RECOMMENDED',
-      rate: 'Adaptive Rate',
-      desc: 'Dynamically selects 320 kbps on Wi-Fi and high-speed data; adapts automatically during cellular buffer underruns to prevent stutter.',
+      label: 'Auto',
+      badge: 'ADAPTIVE',
+      rate: `Active: ${STREAM_QUALITY_PARAMETERS[netInfo.recommendedTier].label}`,
+      specs: netInfo.downlinkMbps !== null ? `${netInfo.downlinkMbps.toFixed(1)} Mbps` : 'Network adaptive',
+      desc: 'Automatically switches between 320, 160, and 90 kbps based on network speed.',
+      matches: (q) => q === 'AUTO',
+    },
+    {
+      id: 'HIGH',
+      label: '320 kbps',
+      badge: 'HIGH',
+      rate: '40,000 B/s • ~2.40 MB/min',
+      specs: '44.1 / 48 kHz Stereo',
+      desc: 'High quality full-spectrum stereo without disturbing your Equalizer.',
+      matches: (q) => q === 'HIGH' || q === 'LOSSLESS' || q === 'HI_RES_LOSSLESS',
     },
     {
       id: 'STANDARD',
-      label: 'Data Saver',
-      badge: 'ECONOMY',
-      rate: '160 kbps',
-      desc: 'Reduces bandwidth by 50% (~72 MB/hr) with compact lookahead buffer. Perfect for metered cellular data.',
+      label: '160 kbps',
+      badge: 'MEDIUM',
+      rate: '20,000 B/s • ~1.20 MB/min',
+      specs: '44.1 / 48 kHz Stereo',
+      desc: 'Medium balanced stereo stream for daily cellular listening.',
+      matches: (q) => q === 'STANDARD',
     },
     {
-      id: 'LOSSLESS',
-      label: 'Lossless CD Quality',
-      badge: '16-BIT / 44.1kHz',
-      rate: 'Up to 1,411 kbps',
-      desc: 'Bit-identical Red Book CD audio (up to ~635 MB/hr). Activated whenever source catalog contains genuine FLAC/ALAC.',
-    },
-    {
-      id: 'HI_RES_LOSSLESS',
-      label: 'Hi-Res Lossless Studio',
-      badge: '24-BIT / 96-192kHz',
-      rate: 'Up to 9,216 kbps',
-      desc: 'Uncompressed studio master recordings. Never upsampled or simulated from lossy sources.',
+      id: 'LOW',
+      label: '90 kbps',
+      badge: 'LOW',
+      rate: '11,250 B/s • ~0.67 MB/min',
+      specs: 'Data saver',
+      desc: 'Low bandwidth stream for slow connections and data savings.',
+      matches: (q) => q === 'LOW',
     },
   ];
 
@@ -109,33 +127,35 @@ export const AudioQualitySection: React.FC = () => {
       {/* Category Header */}
       <div className="flex flex-col gap-1 pb-2 border-b border-white/5">
         <h3 className="text-xl font-bold text-white tracking-tight flex items-center gap-2.5">
-          Audio Quality & Playback Engine
+          Quality & Playback Engine
         </h3>
         <p className="text-xs text-zinc-400">
-          Manage streaming resolution, DJ crossfade transitions, codec profiles, and bit-perfect playback
+          Select Auto (network speed) or exact 90 kbps, 160 kbps, and 320 kbps quality parameters
         </p>
       </div>
 
-      {/* Group 1: Preferred Streaming Quality Tier */}
+      {/* Group 1: Quality Selection */}
       <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
               <Layers className="w-4 h-4 text-aura-cyan" />
-              <span>Streaming Quality Tier</span>
+              <span>Quality</span>
             </div>
             <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-aura-cyan/15 text-aura-cyan border border-aura-cyan/30">
-              {qualityPreference}
+              {qualityPreference === 'AUTO'
+                ? `AUTO • ${activeTierParams.label.toUpperCase()}`
+                : `${activeTierParams.label.toUpperCase()} • ${activeTierParams.qualityLevel.toUpperCase()}`}
             </span>
           </div>
           <p className="text-xs text-zinc-400">
-            Select the default audio fidelity requested from catalog providers across Wi-Fi and mobile networks.
+            Pure uncolored bitrates with exact byte-rate and frequency specs. User Equalizer stays completely independent.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           {qualityTiers.map((tier) => {
-            const isSelected = qualityPreference === tier.id;
+            const isSelected = tier.matches ? tier.matches(qualityPreference) : qualityPreference === tier.id;
             return (
               <div
                 key={tier.id}
@@ -148,7 +168,7 @@ export const AudioQualitySection: React.FC = () => {
               >
                 <div className="flex flex-col gap-1">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                    <span className={`text-xs font-bold font-mono leading-snug ${isSelected ? 'text-aura-cyan' : 'text-zinc-200'}`}>
+                    <span className={`text-sm font-bold font-mono leading-snug ${isSelected ? 'text-aura-cyan' : 'text-zinc-200'}`}>
                       {tier.label}
                     </span>
                     <span className="self-start sm:self-auto text-[9px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-zinc-400 border border-white/5 shrink-0 whitespace-nowrap">
@@ -156,6 +176,7 @@ export const AudioQualitySection: React.FC = () => {
                     </span>
                   </div>
                   <span className="text-[11px] text-zinc-400 leading-snug">{tier.desc}</span>
+                  <span className="text-[10px] font-mono text-cyan-300/80">{tier.specs}</span>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[10px] font-mono">
@@ -170,6 +191,7 @@ export const AudioQualitySection: React.FC = () => {
             );
           })}
         </div>
+
       </div>
 
       {/* Group 2: Transitions & DJ Crossfade Engine */}
@@ -292,90 +314,24 @@ export const AudioQualitySection: React.FC = () => {
         </div>
       </div>
 
-      {/* Group 4: Advanced Codecs, Bluetooth & Spatial Audio */}
-      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-5 shadow-lg backdrop-blur-md">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
-              <Cpu className="w-4 h-4 text-aura-cyan" />
-              <span>Hardware Codecs & Soundstage</span>
+      {/* Group 4: Spatial Audio Soundstage (shown only when OS hardware Spatializer is supported) */}
+      {isSpatialWorking && (
+        <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-5 shadow-lg backdrop-blur-md">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+                <Cpu className="w-4 h-4 text-aura-cyan" />
+                <span>Spatial Soundstage</span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-aura-cyan/15 text-aura-cyan border border-aura-cyan/30">
+                {spatialAudioMode === 'dolby_atmos_binaural' ? '3D BINAURAL' : 'DIRECT STEREO'}
+              </span>
             </div>
+            <p className="text-xs text-zinc-400">
+              Hardware Spatializer is supported on this device.
+            </p>
           </div>
-          <p className="text-xs text-zinc-400">
-            Tune Bluetooth wireless output transmission and 3D binaural headphone spatialization.
-          </p>
-        </div>
 
-        {/* Clean Responsive Sub-tab Navigation */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-white/[0.03] border border-white/5 rounded-2xl w-full min-w-0 overflow-hidden">
-          {[
-            { id: 'bluetooth', label: 'Bluetooth Wireless', badge: bluetoothCodecPreference.toUpperCase() },
-            { id: 'spatial', label: 'Spatial Soundstage', badge: spatialAudioMode === 'dolby_atmos_binaural' ? '3D' : 'Stereo' },
-          ].map((tab) => {
-            const isTabActive = activeCodecTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveCodecTab(tab.id as any)}
-                className={`py-2 px-1 rounded-xl text-[11px] font-mono font-medium transition-all flex flex-col items-center justify-center gap-0.5 min-w-0 text-center overflow-hidden ${
-                  isTabActive
-                    ? 'bg-white/10 text-white font-bold shadow-sm'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="truncate max-w-full text-[11px] sm:text-xs">
-                  {tab.label}
-                </span>
-                <span className={`text-[8.5px] px-1.5 py-0.5 rounded font-mono shrink-0 truncate max-w-full ${isTabActive ? 'bg-aura-cyan text-black font-bold' : 'bg-white/5 text-zinc-500'}`}>
-                  {tab.badge}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Tab 2: Bluetooth Wireless */}
-        {activeCodecTab === 'bluetooth' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 animate-in fade-in">
-            {BLUETOOTH_CODEC_OPTIONS.map((bt) => {
-              const isSelected = bluetoothCodecPreference === bt.id;
-              return (
-                <div
-                  key={bt.id}
-                  onClick={() => setBluetoothCodecPreference(bt.id as BluetoothCodecPreference)}
-                  className={`p-4 rounded-2xl border cursor-pointer transition-all flex flex-col justify-between gap-2.5 ${
-                    isSelected
-                      ? 'bg-purple-500/10 border-purple-500/40 shadow-glow-purple/10 ring-1 ring-purple-500/20'
-                      : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.05]'
-                  }`}
-                >
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                      <span className={`text-xs font-bold font-mono leading-snug ${isSelected ? 'text-purple-300' : 'text-zinc-200'}`}>
-                        {bt.name}
-                      </span>
-                      <span className="self-start sm:self-auto text-[9px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-zinc-400 shrink-0 whitespace-nowrap">
-                        {bt.badge}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-zinc-400 leading-snug">{bt.description}</span>
-                  </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-white/5 text-[10px] font-mono text-zinc-500">
-                    <span>{bt.bitrate}</span>
-                    {isSelected && (
-                      <span className="text-purple-300 font-bold flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" /> Selected
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Tab 3: Spatial Audio */}
-        {activeCodecTab === 'spatial' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 animate-in fade-in">
             {SPATIAL_AUDIO_OPTIONS.map((mode) => {
               const isSelected = spatialAudioMode === mode.id;
@@ -411,8 +367,8 @@ export const AudioQualitySection: React.FC = () => {
               );
             })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Group 5: Collapsible Diagnostics & Verification Tools */}
       <div className="bg-[#121318]/90 border border-white/5 rounded-3xl overflow-hidden shadow-lg backdrop-blur-md">

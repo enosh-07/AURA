@@ -98,14 +98,16 @@ export function computeTrackPresentation(
 
   const channels = liveFormat?.channelCount || actualQuality?.channels || currentTrack.channels || 2;
 
-  // Quality Badge computation
+  // Quality Badge computation — zero fake "320k MASTER" labels
   let qualityBadgeLabel = `${bitrate}k ${codec}`;
   if (isLossless) {
     qualityBadgeLabel = isHiRes ? 'HI-RES' : 'LOSSLESS';
-  } else if (streamingPref === 'STANDARD' || actualQuality?.qualityTier === 'STANDARD') {
+  } else if (streamingPref === 'LOW' || actualQuality?.qualityTier === 'LOW' || bitrate <= 100) {
+    qualityBadgeLabel = '90k AAC';
+  } else if (streamingPref === 'STANDARD' || actualQuality?.qualityTier === 'STANDARD' || (bitrate > 100 && bitrate <= 192)) {
     qualityBadgeLabel = '160k AAC';
-  } else if (isOnlineTrack || streamingPref === 'HIGH' || actualQuality?.qualityTier === 'HIGH') {
-    qualityBadgeLabel = codec === 'MP3' ? '320k MP3' : '320k MASTER';
+  } else if (isOnlineTrack || streamingPref === 'HIGH' || streamingPref === 'AUTO' || actualQuality?.qualityTier === 'HIGH') {
+    qualityBadgeLabel = codec === 'MP3' ? '320k MP3' : '320k AAC';
   } else {
     qualityBadgeLabel = `${bitrate}k ${codec}`;
   }

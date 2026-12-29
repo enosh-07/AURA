@@ -1,5 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
+import {
+  getAppPermissionsStatus,
+  requestAppPermission,
+  triggerPermissionsSetupModal,
+} from '../../../services/permissionsService';
+import { AppPermissionsStatus } from '../../../platform/nativeBackend';
 import {
   Monitor,
   Globe,
@@ -12,6 +18,10 @@ import {
   Music2,
   Search,
   Sparkles,
+  ShieldCheck,
+  FolderOpen,
+  BatteryCharging,
+  Bluetooth,
 } from 'lucide-react';
 
 export const GeneralSection: React.FC = () => {
@@ -19,6 +29,11 @@ export const GeneralSection: React.FC = () => {
   const updateGeneral = useSettingsStore((state) => state.updateGeneral);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [permStatus, setPermStatus] = useState<AppPermissionsStatus | null>(null);
+
+  useEffect(() => {
+    getAppPermissionsStatus().then(setPermStatus).catch(() => {});
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -261,6 +276,65 @@ export const GeneralSection: React.FC = () => {
               >
                 {lang}
               </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Group 4: Android Permissions & Background Battery */}
+      <div className="bg-[#121318]/90 border border-white/5 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-lg backdrop-blur-md">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider font-mono">
+              <ShieldCheck className="w-4 h-4 text-aura-cyan" />
+              <span>App Permissions &amp; Background Battery</span>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Manage storage access, lock-screen notifications, Bluetooth headsets, and unrestricted battery.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => triggerPermissionsSetupModal()}
+            className="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-semibold text-white shrink-0 transition-all active:scale-95"
+          >
+            Setup Wizard
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {[
+            { key: 'storage' as const, label: 'Music & Storage', granted: permStatus?.storage ?? true, icon: FolderOpen },
+            { key: 'notifications' as const, label: 'Notifications', granted: permStatus?.notifications ?? true, icon: Bell },
+            { key: 'battery' as const, label: 'Unrestricted Battery', granted: permStatus?.batteryUnrestricted ?? true, icon: BatteryCharging },
+            { key: 'bluetooth' as const, label: 'Bluetooth Audio', granted: permStatus?.bluetooth ?? true, icon: Bluetooth },
+          ].map((row) => {
+            const Icon = row.icon;
+            return (
+              <div
+                key={row.key}
+                className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.03] border border-white/[0.06]"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 text-zinc-300 shrink-0" />
+                  <span className="text-xs font-semibold text-zinc-100 truncate">{row.label}</span>
+                </div>
+                {row.granted ? (
+                  <span className="text-[11px] font-bold text-emerald-400 shrink-0">Allowed</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await requestAppPermission(row.key);
+                      setPermStatus(res.status);
+                      showToast(res.granted ? `${row.label} granted` : `Grant ${row.label} in Android Settings`);
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-white text-black text-[11px] font-bold shrink-0"
+                  >
+                    Allow
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>

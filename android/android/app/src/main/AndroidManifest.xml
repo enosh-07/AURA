@@ -75,10 +75,16 @@
             android:foregroundServiceType="mediaPlayback"
             android:exported="true">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService"/>
                 <action android:name="androidx.media3.session.MediaSessionService"/>
+                <action android:name="android.media.browse.MediaBrowserService"/>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </service>
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
 
         <!-- Media3 MediaButtonReceiver for Lock-Screen & Bluetooth AVRCP Hardware Controls -->
         <receiver
@@ -142,8 +148,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Wake lock — prevents CPU from sleeping during background playback -->
+    <!-- Wake lock & unrestricted background battery access — prevents OS from killing playback -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Network state — used to check connectivity before streaming -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

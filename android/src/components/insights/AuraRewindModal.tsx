@@ -25,7 +25,12 @@ export const AuraRewindModal: React.FC = () => {
   const setRewindOpen = useUIStore((s) => s.setRewindOpen);
   const totalMinutes = useAnalyticsStore((s) => s.totalMinutes);
   const playCounts = useAnalyticsStore((s) => s.playCounts);
+  const trackCatalog = useAnalyticsStore((s) => s.trackCatalog);
+  const avgBpm = useAnalyticsStore((s) => s.avgBpm);
+  const diversityPercent = useAnalyticsStore((s) => s.diversityPercent);
+  const completedListens = useAnalyticsStore((s) => s.completedListens);
   const allTracks = useLibraryStore((s) => s.allTracks);
+  const history = useAudioStore((s) => s.history);
   const playTrack = useAudioStore((s) => s.playTrack);
 
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -34,38 +39,52 @@ export const AuraRewindModal: React.FC = () => {
 
   const SLIDE_COUNT = 5;
 
-  // Compute top tracks from library and playCounts
-  const topTracks = Object.entries(playCounts)
-    .sort(([, a], [, b]) => b - a)
+  // Compute top tracks from real live listening catalog, playCounts, and recency history
+  const realPool = Object.keys(trackCatalog).length > 0 ? Object.values(trackCatalog) : (history.length > 0 ? history : allTracks);
+  const rankedRealTracks = [...realPool]
+    .sort((a, b) => (playCounts[b.id] || 0) - (playCounts[a.id] || 0))
     .slice(0, 5)
-    .map(([trackId, count]) => {
-      const found = allTracks.find((t: any) => t.id === trackId);
-      return {
-        id: trackId,
-        title: found?.title || 'Studio Master Track',
-        artist: found?.artist || 'AURA Artist',
-        artwork: found?.artwork || '',
-        count,
-        track: found,
-      };
-    });
+    .map((found) => ({
+      id: found.id,
+      title: found.title || 'Track',
+      artist: found.artist || 'Artist',
+      artwork: found.artwork || '',
+      count: playCounts[found.id] || 1,
+      track: found,
+    }));
 
-  // Fallback sample data if user is brand new
-  const displayMinutes = Math.max(totalMinutes, 142);
-  const displayTopTracks = topTracks.length > 0 ? topTracks : [
-    { id: '1', title: "Killin' 'em", artist: 'Sushin Shyam & Yung Raja', count: 24, artwork: '', track: null },
-    { id: '2', title: 'Blinding Lights', artist: 'The Weeknd', count: 18, artwork: '', track: null },
-    { id: '3', title: 'Midnight City', artist: 'M83', count: 12, artwork: '', track: null },
-    { id: '4', title: 'Get Lucky', artist: 'Daft Punk', count: 9, artwork: '', track: null },
-  ];
+  const displayMinutes = totalMinutes;
+  const displayTopTracks = rankedRealTracks;
 
-  // Compute sonic archetype
-  const sonicArchetype = {
-    title: 'The Audiophile Purist',
-    subtitle: 'Master Fidelity & High-Res Explorer',
-    description: 'You demand uncolored frequency response, lossless audio dynamics, and precision spatial soundstage.',
-    tag: 'TOP 5% HI-RES LISTENER',
-  };
+  // Compute real sonic archetype from live stats
+  const sonicArchetype =
+    avgBpm && avgBpm >= 118
+      ? {
+          title: 'Kinetic Groove Chaser',
+          subtitle: `Average ${avgBpm} BPM • High-Energy Rotation`,
+          description: 'Your queue thrives on driving rhythms, punchy scores, and high-tempo tracks.',
+          tag: 'HIGH-TEMPO LISTENER',
+        }
+      : diversityPercent >= 70
+      ? {
+          title: 'Eclectic Sound Explorer',
+          subtitle: `${diversityPercent}% Artist Diversity • Multi-Genre`,
+          description: 'You move freely across languages, film scores, and global hits without borders.',
+          tag: 'GLOBAL EXPLORER',
+        }
+      : completedListens >= 5
+      ? {
+          title: 'Deep Album Immersionist',
+          subtitle: 'Full-Track & Score Listener',
+          description: 'You stay locked in from intro to outro, appreciating full dynamic arrangements.',
+          tag: 'DEEP LISTENER',
+        }
+      : {
+          title: 'The Audiophile Purist',
+          subtitle: 'Clean AAC & Precision Acoustics',
+          description: 'Your AURA profile evolves live with every track, artist, and language you play.',
+          tag: 'LIVE MUSIC DNA',
+        };
 
   // Story auto-advance logic
   useEffect(() => {

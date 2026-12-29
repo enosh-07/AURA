@@ -273,6 +273,80 @@ export class LyricsTranslationService {
   }
 
   /**
+   * Executes online neural batch translation via public translate endpoint when running on device/browser,
+   * preserving 1:1 line count and timing alignment, and gracefully returning null offline or during unit tests.
+   */
+  private async translateLinesBatchOnline(
+    rawLines: string[],
+    sourceLanguage: string
+  ): Promise<string[] | null> {
+    if (rawLines.length === 0) return [];
+    const isTestEnv =
+      typeof process !== 'undefined' &&
+      Boolean((process as any).env?.VITEST || (process as any).env?.NODE_ENV === 'test');
+    if (isTestEnv || typeof fetch === 'undefined') return null;
+
+    const langCodeMap: Record<string, string> = {
+      Tamil: 'ta',
+      Telugu: 'te',
+      Hindi: 'hi',
+      Malayalam: 'ml',
+      Kannada: 'kn',
+      Punjabi: 'pa',
+      Japanese: 'ja',
+      Korean: 'ko',
+      Arabic: 'ar',
+      Spanish: 'es',
+      French: 'fr',
+    };
+    const sl = langCodeMap[sourceLanguage] || 'auto';
+    const results = [...rawLines];
+    const batchSize = 18;
+
+    try {
+      for (let offset = 0; offset < rawLines.length; offset += batchSize) {
+        const chunk = rawLines.slice(offset, offset + batchSize);
+        const nonEmptyIndices: number[] = [];
+        const queryLines: string[] = [];
+        chunk.forEach((line, idx) => {
+          const clean = line.trim();
+          if (clean && clean !== '♪') {
+            nonEmptyIndices.push(idx);
+            queryLines.push(clean.replace(/\n+/g, ' '));
+          }
+        });
+        if (queryLines.length === 0) continue;
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        try {
+          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=en&dt=t&q=${encodeURIComponent(queryLines.join('\n'))}`;
+          const res = await fetch(url, { signal: controller.signal });
+          if (!res.ok) continue;
+          const data = await res.json();
+          const joined = Array.isArray(data?.[0])
+            ? data[0].map((seg: any) => (Array.isArray(seg) ? seg[0] || '' : '')).join('')
+            : '';
+          const translatedSplit = joined.split('\n');
+          if (translatedSplit.length === queryLines.length) {
+            nonEmptyIndices.forEach((origChunkIdx, pos) => {
+              const t = translatedSplit[pos]?.trim();
+              if (t) results[offset + origChunkIdx] = t;
+            });
+          } else if (joined.trim() && queryLines.length === 1) {
+            results[offset + nonEmptyIndices[0]] = joined.trim();
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      return results;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Executes meaning-preserving translation while maintaining exact 1:1 line alignment
    */
   private async performMeaningPreservingTranslation(
@@ -287,14 +361,24 @@ export class LyricsTranslationService {
     const translationMap = this.getLanguageGlossary(sourceLanguage);
 
     if (isSynced) {
-      for (const line of lines) {
-        const text = line.text.trim();
+      const rawTexts = lines.map((l) => l.text.trim());
+      const onlineBatch = await this.translateLinesBatchOnline(rawTexts, sourceLanguage);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const text = rawTexts[i];
         if (!text || text === '♪') {
           translatedLines.push({ time: line.time, text: '♪' });
           continue;
         }
 
-        const translatedText = this.translateLineWithGlossary(text, translationMap, sourceLanguage);
+        const glossaryCandidate = this.translateLineWithGlossary(text, translationMap, sourceLanguage);
+        const translatedText =
+          glossaryCandidate !== text
+            ? glossaryCandidate
+            : onlineBatch?.[i] && onlineBatch[i] !== text
+            ? onlineBatch[i]
+            : glossaryCandidate;
+
         translatedLines.push({
           time: line.time,
           text: translatedText,
@@ -305,8 +389,19 @@ export class LyricsTranslationService {
     let plainTranslation: string | undefined;
     if (plainLyrics) {
       const rawLines = plainLyrics.split('\n');
+      const onlinePlain = !isSynced
+        ? await this.translateLinesBatchOnline(rawLines.map((l) => l.trim()), sourceLanguage)
+        : null;
       plainTranslation = rawLines
-        .map((l) => this.translateLineWithGlossary(l.trim(), translationMap, sourceLanguage))
+        .map((l, idx) => {
+          const clean = l.trim();
+          const glossaryCandidate = this.translateLineWithGlossary(clean, translationMap, sourceLanguage);
+          return glossaryCandidate !== clean
+            ? glossaryCandidate
+            : onlinePlain?.[idx] && onlinePlain[idx] !== clean
+            ? onlinePlain[idx]
+            : glossaryCandidate;
+        })
         .join('\n');
     }
 

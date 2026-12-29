@@ -23,6 +23,8 @@ import {
   Database,
   ShieldCheck,
   Check,
+  Wifi,
+  X,
 } from 'lucide-react';
 
 export const DownloadsView: React.FC = () => {
@@ -31,8 +33,14 @@ export const DownloadsView: React.FC = () => {
     isLoading,
     isBatchDownloading,
     batchProgress,
+    batchError,
+    wifiOnlyDownloads,
+    maxCacheMb,
     storageUsage,
     loadDownloads,
+    cancelBatchDownload,
+    setWifiOnlyDownloads,
+    setMaxCacheMb,
     retryDownload,
     removeDownload,
     clearAllDownloads,
@@ -156,14 +164,24 @@ export const DownloadsView: React.FC = () => {
       {/* Live Batch Downloading Banner */}
       {isBatchDownloading && batchProgress && (
         <div className="p-4 rounded-2xl bg-gradient-to-r from-aura-violet/20 via-aura-cyan/20 to-aura-violet/20 border border-aura-cyan/40 flex flex-col gap-2.5 animate-in fade-in">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Loader2 className="w-4 h-4 text-aura-cyan animate-spin" />
               <span className="text-xs font-bold text-white">Batch Downloading Collection</span>
             </div>
-            <span className="text-xs font-mono font-bold text-aura-cyan">
-              {batchProgress.completed} / {batchProgress.total} ({batchProgress.percent}%)
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono font-bold text-aura-cyan">
+                {batchProgress.completed} / {batchProgress.total} ({batchProgress.percent}%)
+              </span>
+              <button
+                type="button"
+                onClick={() => cancelBatchDownload()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 text-[11px] font-bold transition-all active:scale-95"
+              >
+                <X className="w-3 h-3" />
+                <span>Cancel</span>
+              </button>
+            </div>
           </div>
           <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
             <div
@@ -173,6 +191,52 @@ export const DownloadsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {batchError && (
+        <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-300">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{batchError}</span>
+        </div>
+      )}
+
+      {/* Offline Policy Controls: Wi-Fi Only & Cache Storage Cap */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white/[0.025] border border-white/[0.07]">
+        <button
+          type="button"
+          onClick={() => setWifiOnlyDownloads(!wifiOnlyDownloads)}
+          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all active:scale-95 ${
+            wifiOnlyDownloads
+              ? 'bg-aura-cyan/15 border-aura-cyan/40 text-aura-cyan'
+              : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
+          }`}
+        >
+          <Wifi className="w-3.5 h-3.5" />
+          <span>Wi-Fi Only Offline Sync: {wifiOnlyDownloads ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-mono text-slate-400 mr-1">Storage Cap:</span>
+          {[
+            { label: 'Unlimited', value: 0 },
+            { label: '500 MB', value: 500 },
+            { label: '1 GB', value: 1024 },
+            { label: '2 GB', value: 2048 },
+          ].map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setMaxCacheMb(opt.value)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-all active:scale-95 ${
+                maxCacheMb === opt.value
+                  ? 'bg-[#f3c5a6]/20 border-[#f3c5a6]/45 text-[#f3c5a6]'
+                  : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Storage Telemetry Dashboard Card */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-3xl bg-gradient-to-br from-white/[0.04] to-white/[0.01] border border-white/10 shadow-xl">

@@ -55,6 +55,7 @@ interface AuthState {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isSyncingData: boolean;
   isAuthModalOpen: boolean;
   authMode: 'login' | 'register' | 'forgot_password';
   error: string | null;
@@ -63,6 +64,8 @@ interface AuthState {
   setAuthModalOpen: (open: boolean, mode?: 'login' | 'register' | 'forgot_password') => void;
   setError: (error: string | null) => void;
   setNotificationMessage: (msg: string | null) => void;
+  sendEmailOtp: (email: string, name?: string) => Promise<boolean>;
+  verifyEmailOtp: (email: string, token: string) => Promise<boolean>;
   login: (email: string, password: string) => Promise<boolean>;
   register: (name: string, email: string, password: string) => Promise<boolean>;
   resetPassword: (email: string) => Promise<boolean>;
@@ -78,6 +81,18 @@ interface AuthState {
   logout: () => void;
   checkAuth: () => Promise<void>;
   syncPreferences: (prefs: Partial<UserProfile['preferences']>) => Promise<void>;
+}
+
+function hydrateAllStoresPostLogin(userId: string) {
+  useAuthStore.setState({ isSyncingData: true });
+  Promise.allSettled([
+    useLibraryStore.getState().syncUserData(),
+    useAudioStore.getState().restorePlaybackFromDB(),
+    import('./useAnalyticsStore').then(({ useAnalyticsStore }) => useAnalyticsStore.getState().loadHistory()),
+    import('./useProfileStore').then(({ useProfileStore }) => useProfileStore.getState().loadProfile(userId)),
+  ]).finally(() => {
+    useAuthStore.setState({ isSyncingData: false });
+  });
 }
 
 const handleUserSessionSet = (user: UserProfile) => {
@@ -96,6 +111,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isAuthenticated: false,
   isLoading: false,
+  isSyncingData: false,
   isAuthModalOpen: false,
   authMode: 'login',
   error: null,
@@ -107,6 +123,62 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   setError: (error: string | null) => set({ error }),
   setNotificationMessage: (notificationMessage: string | null) => set({ notificationMessage }),
+
+  sendEmailOtp: async (email: string, name?: string) => {
+    set({ isLoading: true, error: null, notificationMessage: null });
+    try {
+      const { error } = await supabaseAuth.sendEmailOtp(email, name);
+      if (error) throw error;
+      set({
+        isLoading: false,
+        notificationMessage: `Verification code sent to ${email.trim().toLowerCase()}`,
+      });
+      return true;
+    } catch (err: any) {
+      set({
+        error: err.message || 'Could not send OTP to your email. Verify your address and connection.',
+        isLoading: false,
+      });
+      return false;
+    }
+  },
+
+  verifyEmailOtp: async (email: string, token: string) => {
+    set({ isLoading: true, error: null, notificationMessage: null });
+    try {
+      const { user: sbUser, session, error } = await supabaseAuth.verifyEmailOtp(email, token);
+      if (error) throw error;
+      if (!sbUser || !session) {
+        throw new Error('Verification succeeded, but no active session was returned.');
+      }
+
+      apiClient.setToken(session.access_token);
+      const formattedUser: UserProfile = {
+        id: sbUser.id,
+        name: sbUser.user_metadata?.name || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'AURA Listener',
+        email: sbUser.email || email.trim().toLowerCase(),
+        avatarUrl: sbUser.user_metadata?.avatar_url,
+      };
+      handleUserSessionSet(formattedUser);
+      set({
+        user: formattedUser,
+        isAuthenticated: true,
+        isLoading: false,
+        isAuthModalOpen: false,
+        error: null,
+        notificationMessage: null,
+      });
+      hydrateAllStoresPostLogin(formattedUser.id);
+      try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
+      return true;
+    } catch (err: any) {
+      set({
+        error: err.message || 'Invalid or expired OTP code. Please check and try again.',
+        isLoading: false,
+      });
+      return false;
+    }
+  },
 
   login: async (email: string, password: string) => {
     set({ isLoading: true, error: null });
@@ -277,10 +349,69 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             const { Browser } = await import('@capacitor/browser');
             let finishHandle: { remove: () => Promise<void> } | null = null;
             try {
+              const { App } = await import('@capacitor/app');
+              const resumeHandle = await App.addListener('appStateChange', async ({ isActive }) => {
+                if (!isActive) return;
+                resumeHandle.remove().catch(() => {});
+                // Check if Supabase session became active upon returning from Chrome Custom Tabs
+                const activeSession = await supabaseAuth.getSession().catch(() => null);
+                if (activeSession?.user && !useAuthStore.getState().isAuthenticated) {
+                  apiClient.setToken(activeSession.access_token);
+                  const formattedUser: UserProfile = {
+                    id: activeSession.user.id,
+                    name:
+                      activeSession.user.user_metadata?.name ||
+                      activeSession.user.user_metadata?.full_name ||
+                      activeSession.user.email?.split('@')[0] ||
+                      'AURA Listener',
+                    email: activeSession.user.email || '',
+                    avatarUrl: activeSession.user.user_metadata?.avatar_url,
+                  };
+                  handleUserSessionSet(formattedUser);
+                  useAuthStore.setState({
+                    user: formattedUser,
+                    isAuthenticated: true,
+                    isLoading: false,
+                    isAuthModalOpen: false,
+                    error: null,
+                    notificationMessage: null,
+                  });
+                  hydrateAllStoresPostLogin(formattedUser.id);
+                }
+              });
+            } catch {}
+
+            try {
               finishHandle = await Browser.addListener('browserFinished', () => {
                 finishHandle?.remove().catch(() => {});
-                setTimeout(() => {
+                setTimeout(async () => {
                   const st = useAuthStore.getState();
+                  if (!st.isAuthenticated) {
+                    const activeSession = await supabaseAuth.getSession().catch(() => null);
+                    if (activeSession?.user) {
+                      apiClient.setToken(activeSession.access_token);
+                      const formattedUser: UserProfile = {
+                        id: activeSession.user.id,
+                        name:
+                          activeSession.user.user_metadata?.name ||
+                          activeSession.user.email?.split('@')[0] ||
+                          'AURA Listener',
+                        email: activeSession.user.email || '',
+                        avatarUrl: activeSession.user.user_metadata?.avatar_url,
+                      };
+                      handleUserSessionSet(formattedUser);
+                      useAuthStore.setState({
+                        user: formattedUser,
+                        isAuthenticated: true,
+                        isLoading: false,
+                        isAuthModalOpen: false,
+                        error: null,
+                        notificationMessage: null,
+                      });
+                      hydrateAllStoresPostLogin(formattedUser.id);
+                      return;
+                    }
+                  }
                   if (
                     !st.isAuthenticated &&
                     !_isProcessingOAuthCallback &&
@@ -290,7 +421,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
                       isLoading: false,
                       notificationMessage: null,
                       error:
-                        'Google sign-in did not redirect back to AURA. Ensure "aura://auth/callback" is added to Redirect URLs in Supabase Auth settings.',
+                        'Browser did not redirect back to AURA (or hit localhost). Use Email OTP above for instant login, or add "aura://auth/callback" to Supabase Auth → Redirect URLs.',
                     });
                   }
                 }, 1500);
@@ -500,8 +631,7 @@ async function handleOAuthSessionPayload(params: URLSearchParams | string): Prom
         error: null,
         notificationMessage: 'Successfully signed in with Google!',
       });
-      useLibraryStore.getState().syncUserData().catch(console.error);
-      useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
+      hydrateAllStoresPostLogin(formattedUser.id);
       try { sessionStorage.setItem('aura_just_logged_in', 'true'); } catch (_) {}
       return true;
     } else {
@@ -529,7 +659,7 @@ if (isSupabaseConfigured()) {
         apiClient.setToken(session.access_token);
         const formattedUser: UserProfile = {
           id: session.user.id,
-          name: session.user.user_metadata?.name || session.user.email?.split('@')[0] || 'AURA Listener',
+          name: session.user.user_metadata?.name || session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'AURA Listener',
           email: session.user.email || '',
           avatarUrl: session.user.user_metadata?.avatar_url,
         };
@@ -541,8 +671,7 @@ if (isSupabaseConfigured()) {
           isAuthModalOpen: false,
           error: null,
         });
-        useLibraryStore.getState().syncUserData().catch(console.error);
-        useAudioStore.getState().restorePlaybackFromDB().catch(console.error);
+        hydrateAllStoresPostLogin(formattedUser.id);
       }
     } else if (event === 'SIGNED_OUT') {
       useAuthStore.setState({ user: null, isAuthenticated: false });

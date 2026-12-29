@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 import { LosslessRadarItem, SearchTab } from '../src/components/views/SearchView';
+import { apiClient } from '../src/services/apiClient';
 import { Track, Artist, Album, Playlist } from '../src/types/audio';
 
 describe('AURA Search Page: Segmented Result Tabs & Global Lossless Radar', () => {
@@ -143,6 +146,35 @@ describe('AURA Search Page: Segmented Result Tabs & Global Lossless Radar', () =
     expect(tabCounts.albums).toBe(1);
     expect(tabCounts.artists).toBe(1);
     expect(tabCounts.playlists).toBe(1);
+  });
+
+  it('6. Deduplicates soundtrack single/language re-issues via extractCoreTrackKey without dropping late singles', () => {
+    const k1 = apiClient.extractCoreTrackKey('Ala Bolelo (From "Jailer 2")', 'Anirudh Ravichander, Arunraja Kamaraj');
+    const k2 = apiClient.extractCoreTrackKey('Ala Bolelo', 'Anirudh Ravichander');
+    const k3 = apiClient.extractCoreTrackKey('Interval Bang (From "Jailer 2")', 'Anirudh Ravichander');
+    const k4 = apiClient.extractCoreTrackKey('Interval Bang', 'Devi Sri Prasad');
+    const k5 = apiClient.extractCoreTrackKey('One Name - Theme (From "Jailer 2")', 'Anirudh Ravichander');
+    const k6 = apiClient.extractCoreTrackKey('One Name', 'Anirudh Ravichander');
+
+    expect(k1).toBe(k2);
+    expect(k3).not.toBe(k1);
+    expect(k3).not.toBe(k4);
+    expect(k5).not.toBe(k6);
+  });
+
+  it('7. Verifies Java embedded server predictive suggest endpoint, p=2 deep paging, and SearchView live suggestions', () => {
+    const javaServerPath = path.resolve(__dirname, '../android/app/src/main/java/com/aura/app/AuraEmbeddedServer.java');
+    const javaSource = fs.readFileSync(javaServerPath, 'utf8');
+    expect(javaSource).toContain('"/api/v1/tracks/online/suggest"');
+    expect(javaSource).toContain('getOnlineSuggestions');
+    expect(javaSource).toContain('&n=40&p=2');
+    expect(javaSource).toContain('extractCoreTrackKey');
+
+    const searchViewPath = path.resolve(__dirname, '../src/components/views/SearchView.tsx');
+    const searchViewSource = fs.readFileSync(searchViewPath, 'utf8');
+    expect(searchViewSource).toContain('getSearchSuggestions');
+    expect(searchViewSource).toContain('HighlightedQueryText');
+    expect(searchViewSource).toContain('w-full max-w-full min-w-0');
   });
 });
 

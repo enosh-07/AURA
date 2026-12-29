@@ -40,9 +40,9 @@ interface CategoryTab {
 const CATEGORIES: CategoryTab[] = [
   {
     id: 'audio',
-    label: 'Audio Quality & Codecs',
+    label: 'Quality',
     icon: Radio,
-    desc: 'Streaming tiers, DJ crossfade, AAC & bit-perfect',
+    desc: 'Auto (network speed), 90, 160, 320 kbps & crossfade',
     group: 'Audio & Sound',
   },
   {
@@ -124,7 +124,13 @@ export const SettingsView: React.FC = () => {
   const getStatusBadge = (id: SettingsCategory) => {
     switch (id) {
       case 'audio':
-        return qualityPreference || 'AUTO';
+        return qualityPreference === 'LOW'
+          ? '90 KBPS'
+          : qualityPreference === 'STANDARD'
+          ? '160 KBPS'
+          : qualityPreference === 'HIGH' || qualityPreference === 'LOSSLESS' || qualityPreference === 'HI_RES_LOSSLESS'
+          ? '320 KBPS'
+          : 'AUTO';
       case 'dsp':
         return isBitPerfect || playbackMode === 'clean' ? 'Bit-Perfect' : 'Enhanced';
       case 'appearance':
@@ -258,7 +264,7 @@ export const SettingsView: React.FC = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search settings (crossfade, lossless, themes)..."
+                placeholder="Search settings (quality, equalizer, themes)..."
                 className="w-full pl-11 pr-10 py-3 bg-[#121318]/90 border border-white/10 rounded-2xl text-xs text-white placeholder:text-zinc-500 font-mono outline-none focus:border-aura-cyan/40 shadow-lg"
               />
               {searchQuery && (

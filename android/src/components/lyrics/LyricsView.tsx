@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { useUIStore } from '../../stores/useUIStore';
 import { LyricsMode } from '../../types/audio';
+import { computeLyricLineProgress } from '../../utils/lyricsProgress';
 import {
   Mic2,
   X,
@@ -127,6 +128,12 @@ export const LyricsView: React.FC<{ isEmbedded?: boolean }> = ({ isEmbedded = fa
               }
             }
 
+            const nextLineTime = idx + 1 < lines.length ? lines[idx + 1]?.time : undefined;
+            const lineProgress = isActive
+              ? computeLyricLineProgress(currentTime, line.time, nextLineTime)
+              : 0;
+            const sweepPct = Math.round(lineProgress * 100);
+
             return (
               <div
                 key={idx}
@@ -137,9 +144,18 @@ export const LyricsView: React.FC<{ isEmbedded?: boolean }> = ({ isEmbedded = fa
               >
                 {/* Primary Lyric Line */}
                 <p
+                  style={
+                    isActive
+                      ? {
+                          backgroundImage: `linear-gradient(90deg, #ffffff ${sweepPct}%, rgba(255,255,255,0.44) ${Math.min(100, sweepPct + 10)}%)`,
+                          WebkitBackgroundClip: 'text',
+                          color: 'transparent',
+                        }
+                      : undefined
+                  }
                   className={`text-center tracking-normal leading-relaxed transition-colors ${
                     isActive
-                      ? 'text-white text-lg sm:text-xl font-bold'
+                      ? 'text-lg sm:text-xl font-bold'
                       : isPast
                       ? 'text-slate-300/70 text-sm sm:text-base font-medium'
                       : 'text-slate-300/80 text-sm sm:text-base font-medium'
