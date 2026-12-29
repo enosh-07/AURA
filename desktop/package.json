@@ -61,7 +61,7 @@
     "ogg-opus-decoder": "^1.7.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "socket.io-client": "^4.8.3",
+    "socket.io-client": "^4.8.4",
     "tailwind-merge": "^3.0.1",
     "zustand": "^5.0.3"
   },
